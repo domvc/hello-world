@@ -299,7 +299,7 @@ const Engine = (() => {
   const strokeLen = st => { let d = 0; for (let i = 1; i < st.length; i++) d += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); return d; };
 
   /* Returns strokes in metres, centred on 0,0. */
-  function template(spec) {
+  function template(spec, mult = 1) {
     let strokes;
     if (spec.mode === 'shape') strokes = SHAPES[spec.shape]();
     else {
@@ -319,6 +319,8 @@ const Engine = (() => {
     if (spec.dist) scale = spec.dist * (spec.mode === 'shape' ? .85 : .75) / len;
     else if (spec.mode === 'shape') scale = 5000 * .85 / len;
     else scale = 520 / 6;
+    scale *= mult;
+    for (let i = 1; i < strokes.length; i++) { const e = strokes[i - 1][strokes[i - 1].length - 1], a = strokes[i][0], b = strokes[i][strokes[i].length - 1]; if (Math.hypot(b[0] - e[0], b[1] - e[1]) < Math.hypot(a[0] - e[0], a[1] - e[1])) strokes[i] = strokes[i].slice().reverse(); }
     const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
     strokes = strokes.map(st => st.map(p => [(p[0] - cx) * scale, (p[1] - cy) * scale]));
     return { strokes, len: len * scale, halfW: (maxx - minx) / 2 * scale, halfH: (maxy - miny) / 2 * scale };
@@ -328,7 +330,7 @@ const Engine = (() => {
   function reach(spec) {
     if (spec.mode === 'run') return Math.min(7000, Math.max(1200, spec.dist * .24 + 300));
     const t = template(spec);
-    return Math.min(9000, Math.max(t.halfW, t.halfH) * 1.25 + 450);
+    return Math.min(9000, Math.max(t.halfW, t.halfH) * 1.45 + 500);
   }
 
   /* ----- 3. Street graph from Overpass elements ----- */
@@ -379,7 +381,7 @@ const Engine = (() => {
       P, N, E, x: Float64Array.from(xs), y: Float64Array.from(ys), off, adjTo, adjE,
       len: Float32Array.from(el), cls: Uint8Array.from(ec), lit: Uint8Array.from(elit), pois, grid, CELL,
       mult: new Float32Array(E), used: new Uint8Array(E), ok: new Uint8Array(N), deg: new Uint8Array(N),
-      g: new Float64Array(N), prevN: new Int32Array(N), prevE: new Int32Array(N), stamp: new Int32Array(N), closed: new Int32Array(N), tick: 0, pen: 0
+      g: new Float64Array(N), prevN: new Int32Array(N), prevE: new Int32Array(N), stamp: new Int32Array(N), closed: new Int32Array(N), tick: 0, pen: 0, cor: null
     };
   }
 
@@ -432,7 +434,7 @@ const Engine = (() => {
   /* A* on street distance; cost multipliers are never below 1 so the straight-line heuristic stays admissible. */
   function astar(G, a, b) {
     if (a === b) return { nodes: [a], edges: [] };
-    const t = ++G.tick, hk = [], hv = [], bx = G.x[b], by = G.y[b];
+    const t = ++G.tick, hk = [], hv = [], bx = G.x[b], by = G.y[b], cor = G.cor;
     const push = (k, v) => { let i = hk.length; hk.push(k); hv.push(v); while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= k) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = k; hv[i] = v; };
     const pop = () => { const top = hv[0], k = hk.pop(), v = hv.pop(), n = hk.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = k; hv[i] = v; } return top; };
     G.g[a] = 0; G.stamp[a] = t; G.prevN[a] = -1; push(Math.hypot(G.x[a] - bx, G.y[a] - by), a);
@@ -442,7 +444,9 @@ const Engine = (() => {
       for (let i = G.off[u]; i < G.off[u + 1]; i++) {
         const e = G.adjE[i], m = G.mult[e]; if (!m) continue;
         const v = G.adjTo[i]; if (G.closed[v] === t) continue;
-        const nd = G.g[u] + G.len[e] * m * (1 + G.pen * G.used[e]);
+        let w = G.len[e] * m * (1 + G.pen * G.used[e]);
+        if (cor) { const px = G.x[v] - cor.ax, py = G.y[v] - cor.ay; let q = cor.l2 ? (px * cor.dx + py * cor.dy) / cor.l2 : 0; q = q < 0 ? 0 : q > 1 ? 1 : q; w *= 1 + Math.min(5, Math.hypot(px - q * cor.dx, py - q * cor.dy) / cor.s); }
+        const nd = G.g[u] + w;
         if (G.stamp[v] !== t || nd < G.g[v]) { G.stamp[v] = t; G.g[v] = nd; G.prevN[v] = u; G.prevE[v] = e; push(nd + Math.hypot(G.x[v] - bx, G.y[v] - by), v); }
       }
     }
@@ -502,38 +506,71 @@ const Engine = (() => {
   }
 
   /* ----- 4b. A drawing: trace a template along streets ----- */
-  function trace(G, tpl, ox, oy, rot) {
-    const c = Math.cos(rot), s = Math.sin(rot), step = Math.max(70, Math.min(140, tpl.len / 90));
-    const parts = []; let last = -1, snapSum = 0, snapN = 0;
-    for (const st of tpl.strokes) {
-      const anchors = [];
-      for (let i = 0; i < st.length; i++) {
-        const x1 = st[i][0], y1 = st[i][1];
-        if (i === 0) { anchors.push([x1, y1]); continue; }
-        const x0 = st[i - 1][0], y0 = st[i - 1][1], d = Math.hypot(x1 - x0, y1 - y0), k = Math.max(1, Math.round(d / step));
-        for (let j = 1; j <= k; j++) anchors.push([x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k]);
+  /* Anchor points along each stroke: every `step` metres, plus every real corner. */
+  function anchorsOf(tpl, step) {
+    return tpl.strokes.map(st => {
+      const out = [st[0]]; let acc = 0;
+      for (let i = 1; i < st.length; i++) {
+        const x0 = st[i - 1][0], y0 = st[i - 1][1], x1 = st[i][0], y1 = st[i][1], d = Math.hypot(x1 - x0, y1 - y0); let pos = 0;
+        while (acc + (d - pos) >= step) { pos += step - acc; acc = 0; out.push([x0 + (x1 - x0) * pos / d, y0 + (y1 - y0) * pos / d]); }
+        acc += d - pos;
+        let corner = i === st.length - 1;
+        if (!corner) { const a1 = Math.atan2(y1 - y0, x1 - x0), a2 = Math.atan2(st[i + 1][1] - y1, st[i + 1][0] - x1); let t = Math.abs(a2 - a1); if (t > Math.PI) t = 2 * Math.PI - t; corner = t > .5; }
+        if (corner) { const l = out[out.length - 1]; if (Math.hypot(l[0] - x1, l[1] - y1) > step * .25) out.push([x1, y1]); else out[out.length - 1] = [x1, y1]; acc = 0; }
       }
+      return out;
+    });
+  }
+  /* Place the template at an offset and rotation. Cheap mode only measures how close streets are; full mode routes it, keeping each leg close to the line it is drawing. */
+  function trace(G, anch, tplLen, ox, oy, rot, full) {
+    const c = Math.cos(rot), s = Math.sin(rot), parts = [];
+    let last = -1, snapSum = 0, snapN = 0, devSum = 0, devLen = 0, lx = 0, ly = 0;
+    for (const st of anch) {
       let first = true;
-      for (const [ax, ay] of anchors) {
+      for (const [ax, ay] of st) {
         const px = ox + ax * c - ay * s, py = oy + ax * s + ay * c, n = nearest(G, px, py, 320);
-        if (n < 0) { snapSum += 320; snapN++; continue; }
-        snapSum += Math.hypot(G.x[n] - px, G.y[n] - py); snapN++;
-        if (last >= 0 && n !== last) { const p = astar(G, last, n); if (p) parts.push({ type: first ? 'link' : 'draw', nodes: p.nodes, edges: p.edges }); else continue; }
-        last = n; first = false;
+        snapN++; if (n < 0) { snapSum += 320; continue; }
+        snapSum += Math.hypot(G.x[n] - px, G.y[n] - py);
+        if (full && last >= 0 && n !== last) {
+          const dx = px - lx, dy = py - ly, l2 = dx * dx + dy * dy;
+          G.cor = first ? null : { ax: lx, ay: ly, dx, dy, l2, s: 35 };
+          const p = astar(G, last, n); G.cor = null;
+          if (!p) continue;
+          if (!first) for (let i = 0; i < p.edges.length; i++) { const v = p.nodes[i + 1], qx = G.x[v] - lx, qy = G.y[v] - ly; let q = l2 ? (qx * dx + qy * dy) / l2 : 0; q = q < 0 ? 0 : q > 1 ? 1 : q; const L = G.len[p.edges[i]]; devSum += L * Math.hypot(qx - q * dx, qy - q * dy); devLen += L; }
+          parts.push({ type: first ? 'link' : 'draw', nodes: p.nodes, edges: p.edges });
+        }
+        last = n; lx = px; ly = py; first = false;
       }
     }
+    const snap = snapSum / Math.max(1, snapN);
+    if (!full) return { snap };
     if (!parts.length) return null;
     const r = summarise(G, parts);
-    r.snap = snapSum / snapN; r.score = r.snap * Math.max(1, r.length / tpl.len);
+    r.snap = snap; r.dev = devLen ? devSum / devLen : 0;
+    r.score = (r.snap + r.dev * 1.5) * Math.pow(Math.max(1, r.length / tplLen), 1.5) * (1 + r.repeatShare);
     return r;
   }
-  function draw(G, spec, sx, sy) {
-    const tpl = template(spec), off = Math.min(220, Math.max(90, tpl.len / 40));
-    const offsets = [[0, 0], [off, 0], [-off, 0], [0, off], [0, -off]], rots = spec.mode === 'shape' ? [0, .3, -.3] : [0];
+  function place(G, spec, sx, sy, mult) {
+    const tpl = template(spec, mult), size = Math.max(tpl.halfW, tpl.halfH) * 2;
+    const step = Math.max(140, Math.min(320, tpl.len / 45)), anch = anchorsOf(tpl, step);
+    const sp = Math.max(50, Math.min(180, size * .05));
+    const rots = spec.mode === 'shape' ? [-.52, -.35, -.17, 0, .17, .35, .52] : [-.09, 0, .09], pre = [];
+    for (const rot of rots) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) pre.push({ rot, ox: sx + i * sp, oy: sy + j * sp, snap: trace(G, anch, tpl.len, sx + i * sp, sy + j * sp, rot, false).snap + Math.abs(rot) * 6 + (Math.abs(i) + Math.abs(j)) * .5 });
+    pre.sort((a, b) => a.snap - b.snap);
     let best = null;
-    for (const rot of rots) for (const [dx, dy] of offsets) { const r = trace(G, tpl, sx + dx, sy + dy, rot); if (r && (!best || r.score < best.score)) best = r; }
+    for (const c of pre.slice(0, 8)) { const r = trace(G, anch, tpl.len, c.ox, c.oy, c.rot, true); if (r && (!best || r.score < best.score)) best = r; }
+    if (best) best.templateLen = tpl.len;
+    return best;
+  }
+  function draw(G, spec, sx, sy) {
+    const target = spec.dist || (spec.mode === 'shape' ? 5000 : null);
+    let best = place(G, spec, sx, sy, 1), mult = 1;
     if (!best) throw new Error('Not enough streets here to draw that. Try a denser part of town or a smaller size.');
-    best.templateLen = tpl.len;
+    for (let it = 0; target && it < 2 && Math.abs(best.length - target) / target > .07; it++) {
+      mult = Math.min(1.5, Math.max(.45, mult * target / best.length));
+      const r = place(G, spec, sx, sy, mult);
+      if (r && Math.abs(r.length - target) < Math.abs(best.length - target)) best = r; else break;
+    }
     return best;
   }
 
@@ -672,7 +709,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
       } else {
         route = Engine.draw(G, spec, sx, sy);
         try { elev = await elevations(Engine.flatten(route)); gain = Engine.climb(elev); } catch {}
-        if (route.snap > 90) notes.push('The street grid here is loose, so the drawing is rough. A denser area or a bigger size will read better.');
+        if (spec.mode === 'word' && !spec.dist) notes.push('Words run long so the letters stay readable. Add a distance, like “' + spec.word.toLowerCase() + ' 10km”, to shrink it.');
+        if (route.snap + route.dev > 75) notes.push('The street grid here is loose, so the drawing is rough. A denser area or a bigger size will read better.');
       }
       current = { name: title(spec), prompt: text, spec: pick(spec), coords: Engine.flatten(route), parts: route.parts, length: route.length, litShare: route.litShare, gain, elev, poi, notes };
       render(current, true); status('');
