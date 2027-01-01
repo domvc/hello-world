@@ -24,7 +24,7 @@
   --shadow:0 10px 40px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3); color-scheme:dark;
 }}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0}
+html,body{height:100%;margin:0;overflow:hidden}
 body{font-family:var(--ui);color:var(--ink);background:var(--panel-2);font-size:15px;line-height:1.4;-webkit-font-smoothing:antialiased}
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -52,6 +52,8 @@ button{cursor:pointer}
 
 .panel{position:absolute;z-index:500;left:12px;top:68px;width:384px;max-height:calc(100% - 92px);overflow:auto;background:var(--panel);border-radius:16px;box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:14px}
 @media (max-width:720px){
+  .leaflet-control-zoom{display:none}
+  .leaflet-top{top:60px}
   .brand span{display:none}
   .panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:62%;border-radius:18px 18px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
 }
@@ -181,6 +183,7 @@ button{cursor:pointer}
 <div class="toast" id="toast" role="status"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" integrity="sha384-pAKrddYWxjFAIJwatOtmmtq9ebz3ZwluHCEg3pqOMpOporUofLqz/l5hs+0LAWaH" crossorigin="anonymous"></script>
 
 <script id="engine">
 /* ---------- Routing engine: no DOM in here, so it can be unit-tested in Node ---------- */
@@ -669,20 +672,98 @@ if (typeof module !== 'undefined') module.exports = Engine;
 </script>
 
 <script>
+/* ---------- Basemap: our own look, drawn from OpenFreeMap vector data (OpenMapTiles schema). Plain canvas, so it needs no WebGL. ---------- */
+const Basemap = (() => {
+  const LIGHT = { land: '#f5f6f7', built: '#eff1f3', building: '#e5e8ec', park: '#cfeed6', wood: '#bfe5c8', pitch: '#bde6c6', sand: '#f6edd2', campus: '#ebeef5', water: '#a5d9f3',
+    casing: '#dde2e8', street: '#ffffff', main: '#d3dce8', mainCasing: '#bcc8d7', motorway: '#a9b9cd', motorwayCasing: '#93a6bd', path: '#c3ccd6', rail: '#cfd4da',
+    text: '#5b6777', strong: '#2d3644', halo: '#ffffff', parkText: '#2f7d4c', waterText: '#3279a6', transit: '#4a6fc2' };
+  const DARK = { land: '#171c26', built: '#1a202b', building: '#222937', park: '#1a3429', wood: '#19382b', pitch: '#1f3d30', sand: '#302d25', campus: '#1d2432', water: '#0f2c44',
+    casing: '#141923', street: '#333d4d', main: '#455267', mainCasing: '#1b212c', motorway: '#596a84', motorwayCasing: '#1b212c', path: '#3a4556', rail: '#2c3441',
+    text: '#a2aebf', strong: '#dbe2ec', halo: '#171c26', parkText: '#77bd92', waterText: '#6ba9d0', transit: '#8fabec' };
+  const FONT = '"Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const P = typeof protomapsL === 'undefined' ? null : protomapsL;
+  /* Widths in pixels at given zooms, interpolated in between. */
+  const ramp = (...st) => z => { if (z <= st[0][0]) return st[0][1]; for (let i = 1; i < st.length; i++) if (z <= st[i][0]) { const [a, x] = st[i - 1], [b, y] = st[i]; return x * Math.pow(y / x, (z - a) / (b - a)); } return st[st.length - 1][1]; };
+  const cls = (...c) => (z, f) => c.includes(f.props.class);
+  const line = f => f.geomType === 2, shown = f => f.props.brunnel !== 'tunnel';
+
+  function paint(c) {
+    const area = (dataLayer, fill, filter, minzoom) => ({ dataLayer, filter, minzoom, symbolizer: new P.PolygonSymbolizer({ fill }) });
+    const road = (classes, color, width, minzoom, slip = 0) => ({ dataLayer: 'transportation', minzoom, filter: (z, f) => line(f) && shown(f) && classes.includes(f.props.class) && (f.props.ramp === 1 ? 1 : 0) === slip, symbolizer: new P.LineSymbolizer({ color, width, lineCap: 'round', lineJoin: 'round' }) });
+    const W = {
+      service: ramp([13, .5], [15, 1.6], [17, 5], [19, 12]), minor: ramp([12, .6], [14, 2.2], [16, 7], [18, 18], [19, 28]),
+      tertiary: ramp([11, .8], [14, 4], [16, 10], [18, 22], [19, 34]), secondary: ramp([10, .8], [14, 5], [16, 12], [18, 25], [19, 38]),
+      primary: ramp([8, .7], [12, 2.6], [14, 6], [16, 14], [18, 28], [19, 42]), motorway: ramp([6, .7], [10, 2], [14, 7], [16, 15], [18, 30], [19, 44])
+    };
+    const edge = w => z => w(z) + (z < 14 ? 1 : 2);
+    return [
+      area('landuse', c.built, cls('residential', 'suburb', 'neighbourhood')), area('landuse', c.campus, cls('school', 'university', 'college', 'hospital')),
+      area('landcover', c.park, cls('grass')), area('landcover', c.wood, cls('wood')), area('landcover', c.sand, cls('sand')),
+      area('park', c.park, (z, f) => f.geomType === 3 && !/^(national_park|protected_area|aboriginal_lands)$/.test(f.props.class), 11),
+      area('landuse', c.park, cls('cemetery')), area('landuse', c.pitch, cls('pitch', 'track', 'playground', 'stadium')),
+      area('water', c.water, (z, f) => shown(f)),
+      { dataLayer: 'waterway', filter: (z, f) => shown(f), symbolizer: new P.LineSymbolizer({ color: c.water, width: ramp([9, .6], [14, 2], [18, 8]) }) },
+      area('building', c.building, undefined, 14),
+      { dataLayer: 'transportation', minzoom: 14, filter: (z, f) => f.geomType === 3, symbolizer: new P.PolygonSymbolizer({ fill: c.street }) },
+      { dataLayer: 'transportation', minzoom: 12, filter: (z, f) => line(f) && shown(f) && /^(rail|transit)$/.test(f.props.class), symbolizer: new P.LineSymbolizer({ color: c.rail, width: ramp([12, .7], [16, 2], [19, 3]) }) },
+      { dataLayer: 'transportation', minzoom: 15, filter: (z, f) => line(f) && shown(f) && /^(path|pedestrian|track)$/.test(f.props.class), symbolizer: new P.LineSymbolizer({ color: c.path, width: ramp([15, .9], [17, 1.6], [19, 2.6]), dash: [3, 3], dashColor: c.path, dashWidth: ramp([15, .9], [17, 1.6], [19, 2.6]), skip: true }) },
+      road(['service'], c.casing, edge(W.service), 15), road(['minor'], c.casing, edge(W.minor), 13), road(['tertiary'], c.casing, edge(W.tertiary), 12),
+      road(['secondary'], c.mainCasing, edge(W.secondary), 12), road(['primary', 'trunk'], c.mainCasing, edge(W.primary), 11), road(['motorway'], c.motorwayCasing, edge(W.motorway), 10),
+      road(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], c.mainCasing, edge(W.minor), 13, 1), road(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], c.main, W.minor, 12, 1),
+      road(['service'], c.street, W.service, 14), road(['minor'], c.street, W.minor, 12), road(['tertiary'], c.street, W.tertiary, 11),
+      road(['secondary'], c.main, W.secondary, 10), road(['primary', 'trunk'], c.main, W.primary, 8), road(['motorway'], c.motorway, W.motorway, 6)
+    ];
+  }
+  function labels(c) {
+    const name = ['name:en', 'name'], font = (w, size) => ({ fontFamily: FONT, fontWeight: w, fontSize: size });
+    const place = (classes, size, w, minzoom, maxzoom, fill = c.strong) => ({ dataLayer: 'place', minzoom, maxzoom, filter: cls(...classes), sort: (a, b) => (a.rank || 99) - (b.rank || 99), symbolizer: new P.CenteredTextSymbolizer({ labelProps: name, fill, stroke: c.halo, width: 3, lineHeight: 1.15, ...font(w, size) }) });
+    const street = (classes, size, minzoom) => ({ dataLayer: 'transportation_name', minzoom, filter: (z, f) => line(f) && classes.includes(f.props.class), symbolizer: new P.LineLabelSymbolizer({ labelProps: name, fill: c.text, stroke: c.halo, width: 3, ...font(500, size) }) });
+    const spot = (filter, fill, minzoom, size) => ({ dataLayer: 'poi', minzoom, filter, sort: (a, b) => (a.rank || 99) - (b.rank || 99), symbolizer: new P.CenteredTextSymbolizer({ labelProps: name, fill, stroke: c.halo, width: 3, lineHeight: 1.15, maxLineChars: 14, ...font(500, size) }) });
+    return [
+      place(['country'], 14, 600, 2, 6), place(['city'], ramp([6, 12], [10, 18], [14, 22]), 600, 5, 14), place(['town'], ramp([9, 11], [14, 16]), 600, 9, 15),
+      place(['village', 'suburb'], ramp([11, 11], [16, 15]), 600, 12, 16), place(['neighbourhood', 'quarter', 'hamlet'], 12, 500, 14, 17, c.text),
+      spot((z, f) => f.props.class === 'railway' && f.props.subclass !== 'subway_entrance' && (f.props.agg_stop === 1 || f.props.rank <= (z < 16 ? 2 : 40)), c.transit, 14, 11.5), spot((z, f) => f.props.class === 'park' && f.props.rank <= (z < 16 ? 6 : 40), c.parkText, 14, 12),
+      { dataLayer: 'water_name', minzoom: 10, filter: (z, f) => f.geomType === 1 && (z > 15 || f.props.class !== 'lake' || z < 14), symbolizer: new P.CenteredTextSymbolizer({ labelProps: name, fill: c.waterText, stroke: c.halo, width: 2, fontFamily: FONT, fontWeight: 500, fontSize: 12 }) },
+      street(['primary', 'trunk', 'motorway', 'secondary'], ramp([13, 11], [18, 14]), 13), street(['tertiary'], ramp([14, 10.5], [18, 13]), 14), street(['minor'], ramp([15, 10.5], [18, 13]), 15), street(['service', 'path', 'track'], 11, 17),
+      spot((z, f) => !/^(railway|park|bus)$/.test(f.props.class) && f.props.rank <= (z < 18 ? 4 : 15), c.text, 17, 11)
+    ];
+  }
+  let source;
+  /* The tile address changes with each weekly data release, so ask for the current one. */
+  async function layer(dark) {
+    if (!P) throw new Error('map library did not load');
+    source = source || fetch('https://tiles.openfreemap.org/planet').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    let t; try { t = await source; } catch (e) { source = null; throw e; }
+    const c = dark ? DARK : LIGHT, fonts = document.fonts ? ['500 12px "Instrument Sans"', '600 12px "Instrument Sans"'].map(f => document.fonts.load(f)) : [];
+    return P.leafletLayer({ url: t.tiles[0], maxDataZoom: t.maxzoom, maxZoom: 19, paintRules: paint(c), labelRules: labels(c), backgroundColor: c.land, tasks: fonts,
+      attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  }
+  return { layer, land: dark => (dark ? DARK : LIGHT).land };
+})();
+</script>
+
+<script>
 /* ---------- Page: map, data fetching, rendering ---------- */
 (() => {
   const $ = id => document.getElementById(id);
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
-  const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([51.5074, -0.1278], 14);
+  const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 19 }).setView([51.5074, -0.1278], 14);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
-  let tiles;
-  const setTiles = () => {
+  if (map.getSize().x <= 720) map.attributionControl.setPosition('topright'); // the panel covers the bottom of a phone screen
+  let tiles, turn = 0;
+  const setTiles = async () => {
+    const mine = ++turn, night = dark.matches; let next;
+    map.getContainer().style.background = Basemap.land(night);
+    try { next = await Basemap.layer(night); }
+    catch (e) {
+      console.warn('Using plain OpenStreetMap tiles:', e.message);
+      next = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+    }
+    if (mine !== turn) return;
     if (tiles) tiles.remove();
-    tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, className: 'tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).addTo(map);
+    tiles = next.addTo(map);
   };
   setTiles(); dark.addEventListener('change', () => { setTiles(); if (current) render(current, false); });
 
@@ -802,7 +883,7 @@ if (typeof module !== 'undefined') module.exports = Engine;
     L.marker(end, { interactive: false, icon: L.divIcon({ className: '', html: '<div class="pin end"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(layer);
     if (r.poi) { const el = document.createElement('span'); el.className = 'poi'; el.textContent = r.poi.name || r.poi.kind; L.marker([r.poi.lat, r.poi.lon], { interactive: false, icon: L.divIcon({ className: '', html: el.outerHTML, iconSize: [0, 0] }) }).addTo(layer); }
     pin.setLatLng(r.coords[0]);
-    if (fit) { const phone = innerWidth <= 720; map.fitBounds(L.latLngBounds(r.coords), phone ? { paddingTopLeft: [30, 80], paddingBottomRight: [30, innerHeight * .5] } : { paddingTopLeft: [430, 90], paddingBottomRight: [60, 60] }); }
+    if (fit) { const size = map.getSize(), phone = size.x <= 720; /* the panel covers up to 62% of a phone screen */ map.fitBounds(L.latLngBounds(r.coords), phone ? { paddingTopLeft: [24, 84], paddingBottomRight: [24, size.y * .62 + 14] } : { paddingTopLeft: [430, 90], paddingBottomRight: [60, 60] }); }
 
     const u = $('understood'); u.textContent = '';
     const tag = (t, miss) => { const s = document.createElement('span'); s.className = 'tag' + (miss ? ' miss' : ''); s.textContent = t; u.appendChild(s); };

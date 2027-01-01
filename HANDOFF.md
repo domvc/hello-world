@@ -8,12 +8,12 @@ Prototype web app: open a map, set a start point, type a shape ("triangle"), a w
 
 ## How it is built
 
-One file, `index.html` (~800 lines), no build step, no backend, no keys. Two script blocks:
+One file, `index.html` (~800 lines), no build step, no backend, no keys. Three script blocks: the two below, plus `Basemap` (the map style) between them:
 
 1. `<script id="engine">` (from line ~190): pure routing logic, no DOM. Exposed as `Engine`, also `module.exports` so Node can load it.
 2. The page script after it: Leaflet map, network calls, rendering, save/export.
 
-Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
+Everything runs in the browser. Leaflet 1.9.4 from cdnjs. protomaps-leaflet 5.1.0 from jsDelivr.
 
 ### Request pipeline (`build()` in the page script)
 
@@ -45,7 +45,8 @@ Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
 
 | Service | Used for | Risk |
 |---|---|---|
-| tile.openstreetmap.org | Map tiles | Usage policy forbids heavy use. Needs a paid provider (MapTiler, Mapbox, Stadia) before launch. CARTO was tried first and now returns "API key required" tiles. |
+| tiles.openfreemap.org | Map data (vector), drawn in our own style | No key, no stated view limits, commercial use allowed, attribution required. No SLA. The tile address changes weekly, so the page asks for the current one. |
+| tile.openstreetmap.org | Fallback only, if OpenFreeMap or its library fails to load | Usage policy forbids heavy use. |
 | Overpass (overpass-api.de, kumi.systems fallback) | Street graph and POIs | Rate limited, slow for big areas, no SLA. |
 | Nominatim | Place search | 1 req/s policy, no autocomplete allowed. |
 | Open-Meteo elevation | Climb and profile | Non-commercial free tier, 90 m DEM, daily limits. |
@@ -70,7 +71,7 @@ Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
 6. **No direct push to watches.** Strava's API has no route-create endpoint (read/export only). Garmin's Courses API can push courses but needs approval under the Garmin Connect Developer Program (business access). Today the path is GPX file, or the phone share sheet.
 7. **Saved routes are localStorage only.** Per browser, per device, no accounts.
 8. **Long runs fetch a lot of data.** A 20 km+ request in a dense city pulls a large Overpass response and builds a big graph on the main thread. Move graph build and routing to a Web Worker and consider a server-side graph.
-9. Dark mode uses a CSS invert filter on OSM tiles as a stopgap.
+9. Phone layout has only been checked at phone size in desktop Chrome, not on a real phone.
 
 ## Suggested next steps
 
@@ -93,6 +94,7 @@ Pages takes about a minute to rebuild. Add `?v=N` to the URL to dodge the cache 
 ## Gotchas
 
 - The app cannot run inside a Claude artifact or file preview: those block outside tiles and fetches. It needs a normal http(s) origin.
+- The basemap is the `Basemap` script block: colours in `LIGHT` and `DARK`, drawn by protomaps-leaflet on plain canvas. MapLibre was tried and dropped because it needs WebGL, which was off in the Chrome it was tested in.
 - OSM tiles are refused without a Referer, so opening `index.html` from `file://` may show no map. Use `npx serve` or the live URL.
 - A* relies on every cost multiplier being >= 1 so the straight-line heuristic stays admissible. Keep that true when adding cost terms.
 - `G.used`, `G.pen` and `G.cor` are shared mutable state on the graph. Reset them after use (existing code does).
