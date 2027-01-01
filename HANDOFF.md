@@ -4,7 +4,7 @@ Prototype web app: open a map, set a start point, type a shape ("triangle"), a w
 
 - Live: https://domvc.github.io/hello-world/
 - Repo: `domvc/hello-world` (public). An old hello-world repo reused because the first session could not create a new one. Moving to a properly named repo is an open job.
-- State as of 1 Jan 2027: run specs work well, shapes are decent, words are poor. Desktop tested; phone untested.
+- State as of 1 Jan 2027: run specs work well, shapes are decent, short words read well on regular streets. Desktop tested; phone untested.
 
 ## How it is built
 
@@ -30,13 +30,15 @@ Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
 | Function | Job |
 |---|---|
 | `parse` | Prompt to spec. "600m" is climb when a km/mile distance is also present, otherwise distance. |
-| `template` | Shape or word to strokes in metres, centred on 0,0. 16 shapes in `SHAPES`, single-stroke A-Z/0-9 in `FONT`. |
+| `template` | Shape or word to strokes in metres, centred on 0,0. 16 shapes in `SHAPES`, squared-off A-Z/0-9 in `FONT`. |
+| `glyph`, `retrace`, `walkGlyph`, `penPath` | Turn a word into one unbroken line: each letter is walked as a graph, going back over its own strokes, and joins run along the baseline unless that would cross a letter. |
+| `bearing` | Main street direction near the pin, so words can be turned to match it. |
 | `buildGraph` | Overpass elements to a CSR graph in local metres, plus a 120 m grid index and POI list. |
 | `applyProfile` | Edge cost multipliers (always >= 1 or 0 for blocked), component selection, node degree. `litMode` 1 = tagged lit only, 2 = lit or untagged streets. |
 | `nearest` | Snap a point to a graph node, skipping dead ends by default. |
 | `astar` | A* on distance. Supports a reuse penalty (`G.pen`, `G.used`) and a corridor (`G.cor`) that penalises straying from a line. |
 | `loopCandidates` | 8 bearings, 3 waypoints on a circle through the start, circle size iterated until the loop hits the distance. Scored on distance error, repeated streets, main-road share. Ends at nearest POI if asked. |
-| `anchorsOf`, `trace`, `place`, `draw` | Drawing. Anchors every 140-320 m plus corners; cheap pre-score of 75-175 placements (offset x rotation) by how close streets are; top 8 routed with corridor cost; rescale up to twice to hit the target distance. |
+| `anchorsOf`, `wordAnchors`, `trace`, `place`, `draw` | Drawing. Anchors every 140-320 m plus corners; cheap pre-score of 75-175 placements (offset x rotation) by how close streets are; top 8 routed with corridor cost; rescale up to twice to hit the target distance. |
 | `encode`/`decode`, `gpx`, `sample`, `climb` | Share-link polyline, GPX track, elevation helpers. |
 
 ## External services (all free, no key, prototype-grade)
@@ -60,7 +62,7 @@ Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
 
 ## Known problems, in priority order
 
-1. **Words are not legible.** Five letters at ~520 m tall on irregular streets is too little street detail per letter. Options discussed: (a) search the surrounding few km for the most grid-like streets and draw there instead of at the pin, (b) cap at 3-4 letters at ~1 km tall, (c) label words experimental. Recommendation was (a), falling back to (c).
+1. **Words need decent streets and few letters.** The main legibility bug is fixed: letters used to be separate strokes, and the shortest route between strokes cut through them, even on a perfect grid. Words are now one continuous line, turned to match the streets. Checked by eye, words up to five letters read well in Manhattan and mostly read in Moss Side. Regent's Park is still unreadable, and "HAPPY DAYS" (about 30 km) is not readable anywhere tested. Next step is to search the surrounding few km for straighter streets and offer to draw there. The page warns when `snap + dev` is over 65, but that does not catch long words.
 2. **Climb targets are picked, not sought.** The run mode measures climb on the top 5 loops and picks the closest. It does not route towards hills. Needs elevation on graph nodes (a DEM tile source) and a cost term.
 3. **Lighting data is patchy.** `lit=yes` coverage on OSM varies a lot. When too few streets are tagged, the app relaxes to untagged streets and says so. "Mapped as lit" in the UI means tagged, not verified.
 4. **Prompt parsing is regex.** Anything off-pattern is missed silently. An LLM call returning the same spec JSON is the obvious upgrade and needs a backend to hold the key.
@@ -75,7 +77,7 @@ Everything runs in the browser. Leaflet 1.9.4 from cdnjs.
 1. Move to its own repo and a real stack (Vite + TypeScript is enough), splitting engine, data and UI. Keep the engine DOM-free and port the Node test first.
 2. Small backend: LLM prompt-to-spec, tile/geocode keys, cached Overpass or a hosted routing graph.
 3. Phone pass on the UI, then test GPX import end to end on a Garmin and in Strava.
-4. Words fix (option a above), then hill-seeking.
+4. Word placement (search nearby for straighter streets), then hill-seeking.
 5. Apply for the Garmin developer programme if direct-to-watch matters.
 
 ## Deploying

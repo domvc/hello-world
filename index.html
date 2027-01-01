@@ -239,7 +239,7 @@ const Engine = (() => {
     else if (hasRun) s.mode = 'run';
     else if (bare) s.mode = 'word';
     else s.mode = 'run';
-    if (s.mode === 'word' && !s.word) s.word = (bare || t.replace(/[^a-z0-9 ]/g, '').slice(0, 14)).toUpperCase();
+    if (s.mode === 'word' && !s.word) s.word = (t.replace(re, ' ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 14) || bare || '').toUpperCase();
     if (s.mode === 'shape' && !s.shape) s.shape = 'circle';
     if (s.mode === 'run' && s.dist == null) s.dist = 5000;
     return s;
@@ -260,42 +260,97 @@ const Engine = (() => {
     bolt: () => [[[.2, 1], [-.5, 0], [0, 0], [-.3, -1], [.6, .25], [.1, .25], [.2, 1]]],
     cross: () => [[[-.33, 1], [.33, 1], [.33, .33], [1, .33], [1, -.33], [.33, -.33], [.33, -1], [-.33, -1], [-.33, -.33], [-1, -.33], [-1, .33], [-.33, .33], [-.33, 1]]]
   };
-  const O = [[1, 0], [0, 1], [0, 5], [1, 6], [3, 6], [4, 5], [4, 1], [3, 0], [1, 0]];
-  const P_ = [[0, 0], [0, 6], [3, 6], [4, 5], [4, 4], [3, 3], [0, 3]];
+  /* Letters are 6 units tall and squared off, because streets mostly meet at right angles and diagonals turn into staircases.
+     Strokes meet only at points listed in both, so penPath can walk a letter as a graph. */
   const FONT = {
-    A: [[[0, 0], [2, 6], [4, 0]], [[1, 2], [3, 2]]],
-    B: [[[0, 0], [0, 6], [3, 6], [4, 5], [4, 4], [3, 3], [0, 3]], [[3, 3], [4, 2], [4, 1], [3, 0], [0, 0]]],
-    C: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1]]],
-    D: [[[0, 0], [0, 6], [2.5, 6], [4, 4.5], [4, 1.5], [2.5, 0], [0, 0]]],
-    E: [[[4, 6], [0, 6], [0, 0], [4, 0]], [[0, 3], [3, 3]]],
-    F: [[[4, 6], [0, 6], [0, 0]], [[0, 3], [3, 3]]],
-    G: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1], [4, 3], [2, 3]]],
-    H: [[[0, 6], [0, 0]], [[0, 3], [4, 3]], [[4, 6], [4, 0]]],
-    I: [[[.5, 6], [.5, 0]]],
-    J: [[[4, 6], [4, 1], [3, 0], [1, 0], [0, 1]]],
-    K: [[[0, 6], [0, 0]], [[4, 6], [0, 3], [4, 0]]],
+    A: [[[0, 0], [0, 3], [0, 6], [4, 6], [4, 3], [4, 0]], [[0, 3], [4, 3]]],
+    B: [[[0, 0], [0, 3], [0, 6], [3, 6], [3, 3], [4, 3], [4, 0], [0, 0]], [[0, 3], [3, 3]]],
+    C: [[[4, 6], [0, 6], [0, 0], [4, 0]]],
+    D: [[[4, 6], [4, 3], [4, 0], [0, 0], [0, 3], [4, 3]]], // lower case: a squared-off capital D is an O
+    E: [[[4, 6], [0, 6], [0, 3], [0, 0], [4, 0]], [[0, 3], [4, 3]]],
+    F: [[[4, 6], [0, 6], [0, 3], [0, 0]], [[0, 3], [4, 3]]],
+    G: [[[4, 6], [0, 6], [0, 0], [4, 0], [4, 3], [2, 3]]],
+    H: [[[0, 6], [0, 3], [0, 0]], [[4, 6], [4, 3], [4, 0]], [[0, 3], [4, 3]]],
+    I: [[[0, 6], [0, 0]]],
+    J: [[[4, 6], [4, 0], [0, 0], [0, 2]]],
+    K: [[[0, 6], [0, 3], [0, 0]], [[4, 6], [0, 3], [4, 0]]],
     L: [[[0, 6], [0, 0], [4, 0]]],
-    M: [[[0, 0], [0, 6], [2, 3], [4, 6], [4, 0]]],
+    M: [[[0, 0], [0, 6], [2, 6], [4, 6], [4, 0]], [[2, 6], [2, 2]]],
     N: [[[0, 0], [0, 6], [4, 0], [4, 6]]],
-    O: [O], P: [P_], Q: [O, [[2.5, 1.5], [4, 0]]], R: [P_, [[2, 3], [4, 0]]],
-    S: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 4], [1, 3], [3, 3], [4, 2], [4, 1], [3, 0], [1, 0], [0, 1]]],
-    T: [[[0, 6], [4, 6]], [[2, 6], [2, 0]]],
-    U: [[[0, 6], [0, 1], [1, 0], [3, 0], [4, 1], [4, 6]]],
+    O: [[[0, 0], [0, 6], [4, 6], [4, 0], [0, 0]]],
+    P: [[[0, 0], [0, 3], [0, 6], [4, 6], [4, 3], [0, 3]]],
+    Q: [[[0, 0], [0, 6], [4, 6], [4, 0], [0, 0]], [[2, 2], [4, 0]]],
+    R: [[[0, 0], [0, 3], [0, 6], [4, 6], [4, 3], [2, 3], [0, 3]], [[2, 3], [4, 0]]],
+    S: [[[4, 6], [0, 6], [0, 3], [4, 3], [4, 0], [0, 0]]],
+    T: [[[0, 6], [2, 6], [4, 6]], [[2, 6], [2, 0]]],
+    U: [[[0, 6], [0, 0], [4, 0], [4, 6]]],
     V: [[[0, 6], [2, 0], [4, 6]]],
-    W: [[[0, 6], [1, 0], [2, 4], [3, 0], [4, 6]]],
-    X: [[[0, 6], [4, 0]], [[0, 0], [4, 6]]],
-    Y: [[[0, 6], [2, 3], [4, 6]], [[2, 3], [2, 0]]],
+    W: [[[0, 6], [0, 0], [2, 0], [4, 0], [4, 6]], [[2, 0], [2, 4]]],
+    X: [[[0, 6], [2, 3], [4, 0]], [[0, 0], [2, 3], [4, 6]]],
+    Y: [[[0, 6], [0, 3], [2, 3], [4, 3], [4, 6]], [[2, 3], [2, 0]]],
     Z: [[[0, 6], [4, 6], [0, 0], [4, 0]]],
-    0: [O], 1: [[[1, 5], [2, 6], [2, 0]]],
-    2: [[[0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [0, 0], [4, 0]]],
-    3: [[[0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [3, 3], [1.5, 3]], [[3, 3], [4, 2], [4, 1], [3, 0], [1, 0], [0, 1]]],
-    4: [[[3, 0], [3, 6], [0, 2], [4, 2]]],
-    5: [[[4, 6], [0, 6], [0, 3.5], [3, 3.5], [4, 2.5], [4, 1], [3, 0], [1, 0], [0, 1]]],
-    6: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1], [4, 2.5], [3, 3.5], [0, 3.5]]],
-    7: [[[0, 6], [4, 6], [1.5, 0]]],
-    8: [[[1, 3], [0, 4], [0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [3, 3], [1, 3], [0, 2], [0, 1], [1, 0], [3, 0], [4, 1], [4, 2], [3, 3]]],
-    9: [[[0, 1], [1, 0], [3, 0], [4, 1], [4, 5], [3, 6], [1, 6], [0, 5], [0, 3.5], [1, 2.5], [4, 2.5]]]
+    0: [[[0, 0], [0, 6], [4, 6], [4, 0], [0, 0]]],
+    1: [[[0, 6], [1.5, 6], [1.5, 0]]],
+    2: [[[0, 6], [4, 6], [4, 3], [0, 3], [0, 0], [4, 0]]],
+    3: [[[0, 6], [4, 6], [4, 3], [4, 0], [0, 0]], [[4, 3], [1, 3]]],
+    4: [[[0, 6], [0, 3], [4, 3]], [[4, 6], [4, 3], [4, 0]]],
+    5: [[[4, 6], [0, 6], [0, 3], [4, 3], [4, 0], [0, 0]]],
+    6: [[[4, 6], [0, 6], [0, 3], [0, 0], [4, 0], [4, 3], [0, 3]]],
+    7: [[[0, 6], [4, 6], [4, 0]]],
+    8: [[[0, 0], [0, 3], [0, 6], [4, 6], [4, 3], [4, 0], [0, 0]], [[0, 3], [4, 3]]],
+    9: [[[4, 3], [0, 3], [0, 6], [4, 6], [4, 3], [4, 0], [0, 0]]]
   };
+  const GAP = 2, SPACE = 3;
+
+  /* A letter as a graph: points, edges and the shortest way between any two points along its own strokes. */
+  const GLYPHS = {};
+  function glyph(ch) {
+    if (GLYPHS[ch]) return GLYPHS[ch];
+    const pts = [], edges = [], at = p => { let i = pts.findIndex(q => q[0] === p[0] && q[1] === p[1]); if (i < 0) i = pts.push(p) - 1; return i; };
+    for (const st of FONT[ch]) for (let i = 1; i < st.length; i++) edges.push([at(st[i - 1]), at(st[i])]);
+    const n = pts.length, D = pts.map((_, i) => pts.map((_, j) => i === j ? 0 : 1e9)), via = pts.map(() => pts.map((_, j) => j));
+    for (const [a, b] of edges) D[a][b] = D[b][a] = Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]);
+    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (D[i][k] + D[k][j] < D[i][j] - 1e-9) { D[i][j] = D[i][k] + D[k][j]; via[i][j] = via[i][k]; }
+    return GLYPHS[ch] = { pts, edges, D, via, w: Math.max(...pts.map(p => p[0])) };
+  }
+  /* Least retracing needed to draw every stroke going in at one point and out at another: pair up the points with an odd number of strokes. */
+  function retrace(g, from, to) {
+    const odd = new Set(), flip = v => odd.has(v) ? odd.delete(v) : odd.add(v);
+    for (const [a, b] of g.edges) { flip(a); flip(b); } flip(from); flip(to);
+    const pair = list => {
+      if (!list.length) return { cost: 0, pairs: [] };
+      let best = null; const [a, ...rest] = list;
+      rest.forEach((b, i) => { const r = pair(rest.filter((_, j) => j !== i)), c = r.cost + g.D[a][b]; if (!best || c < best.cost) best = { cost: c, pairs: [[a, b], ...r.pairs] }; });
+      return best;
+    };
+    return pair([...odd]);
+  }
+  function walkGlyph(g, from, to) {
+    const E = g.edges.slice();
+    for (let [a, b] of retrace(g, from, to).pairs) while (a !== b) { const n = g.via[a][b]; E.push([a, n]); a = n; }
+    const used = new Uint8Array(E.length), stack = [from], out = [];
+    while (stack.length) { const u = stack[stack.length - 1], e = E.findIndex((d, i) => !used[i] && (d[0] === u || d[1] === u)); if (e < 0) out.push(stack.pop()); else { used[e] = 1; stack.push(E[e][0] === u ? E[e][1] : E[e][0]); } }
+    return out.reverse().map(i => g.pts[i]);
+  }
+  /* One unbroken line through a word. Joins run along the baseline like an underline, unless that would cross a letter (under an F it would make an E). */
+  function penPath(word) {
+    const L = []; let x = 0;
+    for (const ch of word) { if (ch === ' ') { x += SPACE; continue; } if (!FONT[ch]) continue; const g = glyph(ch); L.push({ g, x }); x += g.w + GAP; }
+    if (!L.length) return [];
+    const join = (a, i, b, j) => { const p = a.g.pts[i], q = b.g.pts[j], dy = Math.abs(p[1] - q[1]); return Math.hypot(b.x + q[0] - a.x - p[0], dy) + 5 * (a.g.w - p[0] + q[0]) + 3 * dy + 4 * Math.max(p[1], q[1]) / 6 + (p[1] % 6 ? 2 : 0); };
+    L.forEach((l, k) => {
+      const n = l.g.pts.length, prev = L[k - 1];
+      const inn = l.g.pts.map((_, i) => { if (!prev) return { cost: 0 }; let b = null; prev.best.forEach((e, o) => { const c = e.cost + join(prev, o, l, i); if (!b || c < b.cost) b = { cost: c, out: o }; }); return b; });
+      l.best = []; for (let o = 0; o < n; o++) { let b = null; for (let i = 0; i < n; i++) { const c = inn[i].cost + .6 * retrace(l.g, i, o).cost; if (!b || c < b.cost) b = { cost: c, in: i, prev: inn[i].out }; } l.best.push(b); }
+    });
+    let o = L[L.length - 1].best.reduce((m, e, i, all) => e.cost < all[m].cost ? i : m, 0); const strokes = [];
+    for (let k = L.length - 1; k >= 0; k--) {
+      const l = L[k], b = l.best[o], st = walkGlyph(l.g, b.in, o).map(p => [p[0] + l.x, p[1]]);
+      if (strokes.length) { const link = [st[st.length - 1], strokes[0][0]]; link.link = true; strokes.unshift(link); }
+      strokes.unshift(st); o = b.prev;
+    }
+    return strokes;
+  }
   const strokeLen = st => { let d = 0; for (let i = 1; i < st.length; i++) d += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); return d; };
 
   /* Returns strokes in metres, centred on 0,0. */
@@ -303,26 +358,18 @@ const Engine = (() => {
     let strokes;
     if (spec.mode === 'shape') strokes = SHAPES[spec.shape]();
     else {
-      strokes = []; let x = 0;
-      for (const ch of spec.word) {
-        if (ch === ' ') { x += 3; continue; }
-        const g = FONT[ch]; if (!g) continue;
-        const w = ch === 'I' ? 1 : 4;
-        for (const st of g) strokes.push(st.map(p => [p[0] + x, p[1]]));
-        x += w + 1.6;
-      }
+      strokes = penPath(spec.word);
       if (!strokes.length) throw new Error('I can only draw letters A–Z and digits 0–9.');
     }
     let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, len = 0;
     for (const st of strokes) { len += strokeLen(st); for (const p of st) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); } }
     let scale;
-    if (spec.dist) scale = spec.dist * (spec.mode === 'shape' ? .85 : .75) / len;
+    if (spec.dist) scale = spec.dist * .85 / len;
     else if (spec.mode === 'shape') scale = 5000 * .85 / len;
     else scale = 520 / 6;
     scale *= mult;
-    for (let i = 1; i < strokes.length; i++) { const e = strokes[i - 1][strokes[i - 1].length - 1], a = strokes[i][0], b = strokes[i][strokes[i].length - 1]; if (Math.hypot(b[0] - e[0], b[1] - e[1]) < Math.hypot(a[0] - e[0], a[1] - e[1])) strokes[i] = strokes[i].slice().reverse(); }
     const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
-    strokes = strokes.map(st => st.map(p => [(p[0] - cx) * scale, (p[1] - cy) * scale]));
+    strokes = strokes.map(st => Object.assign(st.map(p => [(p[0] - cx) * scale, (p[1] - cy) * scale]), { link: st.link }));
     return { strokes, len: len * scale, halfW: (maxx - minx) / 2 * scale, halfH: (maxy - miny) / 2 * scale };
   }
 
@@ -507,6 +554,14 @@ const Engine = (() => {
 
   /* ----- 4b. A drawing: trace a template along streets ----- */
   /* Anchor points along each stroke: every `step` metres, plus every real corner. */
+  /* Words split each segment evenly, so going back over a stroke hits the same anchors. */
+  function wordAnchors(tpl, step) {
+    return tpl.strokes.map(st => {
+      const out = [st[0]];
+      for (let i = 1; i < st.length; i++) { const [x0, y0] = st[i - 1], [x1, y1] = st[i], n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / step)); for (let k = 1; k <= n; k++) out.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]); }
+      return Object.assign(out, { link: st.link });
+    });
+  }
   function anchorsOf(tpl, step) {
     return tpl.strokes.map(st => {
       const out = [st[0]]; let acc = 0;
@@ -523,7 +578,7 @@ const Engine = (() => {
   }
   /* Place the template at an offset and rotation. Cheap mode only measures how close streets are; full mode routes it, keeping each leg close to the line it is drawing. */
   function trace(G, anch, tplLen, ox, oy, rot, full) {
-    const c = Math.cos(rot), s = Math.sin(rot), parts = [];
+    const c = Math.cos(rot), s = Math.sin(rot), parts = [], legs = new Map();
     let last = -1, snapSum = 0, snapN = 0, devSum = 0, devLen = 0, lx = 0, ly = 0;
     for (const st of anch) {
       let first = true;
@@ -534,10 +589,12 @@ const Engine = (() => {
         if (full && last >= 0 && n !== last) {
           const dx = px - lx, dy = py - ly, l2 = dx * dx + dy * dy;
           G.cor = first ? null : { ax: lx, ay: ly, dx, dy, l2, s: 35 };
-          const p = astar(G, last, n); G.cor = null;
+          /* Going back over a leg reuses the same streets, so it does not draw a second line beside the first. */
+          const back = legs.get(n * G.N + last), p = back ? { nodes: back.nodes.slice().reverse(), edges: back.edges.slice().reverse() } : legs.get(last * G.N + n) || astar(G, last, n); G.cor = null;
           if (!p) continue;
+          legs.set(last * G.N + n, p);
           if (!first) for (let i = 0; i < p.edges.length; i++) { const v = p.nodes[i + 1], qx = G.x[v] - lx, qy = G.y[v] - ly; let q = l2 ? (qx * dx + qy * dy) / l2 : 0; q = q < 0 ? 0 : q > 1 ? 1 : q; const L = G.len[p.edges[i]]; devSum += L * Math.hypot(qx - q * dx, qy - q * dy); devLen += L; }
-          parts.push({ type: first ? 'link' : 'draw', nodes: p.nodes, edges: p.edges });
+          parts.push({ type: first || st.link ? 'link' : 'draw', nodes: p.nodes, edges: p.edges });
         }
         last = n; lx = px; ly = py; first = false;
       }
@@ -550,15 +607,30 @@ const Engine = (() => {
     r.score = (r.snap + r.dev * 1.5) * Math.pow(Math.max(1, r.length / tplLen), 1.5) * (1 + r.repeatShare);
     return r;
   }
+  const WORD_STEP = 300; // metres between forced points; tighter makes the route fidget, looser lets it wander
+  /* The way most streets near a point run, folded into -45 to 45 degrees. */
+  function bearing(G, sx, sy, r) {
+    let c = 0, s = 0;
+    for (let u = 0; u < G.N; u++) {
+      if (!G.ok[u] || Math.abs(G.x[u] - sx) > r || Math.abs(G.y[u] - sy) > r) continue;
+      for (let i = G.off[u]; i < G.off[u + 1]; i++) { const v = G.adjTo[i]; if (v < u || !G.mult[G.adjE[i]]) continue; const a = 4 * Math.atan2(G.y[v] - G.y[u], G.x[v] - G.x[u]), L = G.len[G.adjE[i]]; c += L * Math.cos(a); s += L * Math.sin(a); }
+    }
+    return Math.atan2(s, c) / 4;
+  }
   function place(G, spec, sx, sy, mult) {
     const tpl = template(spec, mult), size = Math.max(tpl.halfW, tpl.halfH) * 2;
-    const step = Math.max(140, Math.min(320, tpl.len / 45)), anch = anchorsOf(tpl, step);
+    const word = spec.mode === 'word', anch = word ? wordAnchors(tpl, WORD_STEP) : anchorsOf(tpl, Math.max(140, Math.min(320, tpl.len / 45)));
     const sp = Math.max(50, Math.min(180, size * .05));
-    const rots = spec.mode === 'shape' ? [-.52, -.35, -.17, 0, .17, .35, .52] : [-.09, 0, .09], pre = [];
-    for (const rot of rots) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) pre.push({ rot, ox: sx + i * sp, oy: sy + j * sp, snap: trace(G, anch, tpl.len, sx + i * sp, sy + j * sp, rot, false).snap + Math.abs(rot) * 6 + (Math.abs(i) + Math.abs(j)) * .5 });
-    pre.sort((a, b) => a.snap - b.snap);
+    /* Words are tried level and turned to run with the local streets. The cheap pass cannot tell which reads better, so each gets its own share of full traces. */
+    const turn = word ? bearing(G, sx, sy, Math.max(600, size / 2)) : 0;
+    const groups = !word ? [[-.52, -.35, -.17, 0, .17, .35, .52]] : Math.abs(turn) > .1 ? [[-.05, 0, .05], [turn - .05, turn, turn + .05]] : [[turn - .05, turn, turn + .05]];
     let best = null;
-    for (const c of pre.slice(0, 8)) { const r = trace(G, anch, tpl.len, c.ox, c.oy, c.rot, true); if (r && (!best || r.score < best.score)) best = r; }
+    for (const rots of groups) {
+      const pre = [];
+      for (const rot of rots) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) pre.push({ rot, ox: sx + i * sp, oy: sy + j * sp, snap: trace(G, anch, tpl.len, sx + i * sp, sy + j * sp, rot, false).snap + (word ? 0 : Math.abs(rot) * 6) + (Math.abs(i) + Math.abs(j)) * .5 });
+      pre.sort((a, b) => a.snap - b.snap);
+      for (const c of pre.slice(0, 8)) { const r = trace(G, anch, tpl.len, c.ox, c.oy, c.rot, true); if (r && (!best || r.score < best.score)) { best = r; best.rot = c.rot; } }
+    }
     if (best) best.templateLen = tpl.len;
     return best;
   }
@@ -591,7 +663,7 @@ const Engine = (() => {
       coords.map(c => '<trkpt lat="' + c[0].toFixed(6) + '" lon="' + c[1].toFixed(6) + '"/>').join('\n') + '\n</trkseg></trk>\n</gpx>\n';
   }
 
-  return { projection, parse, template, reach, buildGraph, applyProfile, nearest, astar, loopCandidates, draw, flatten, sample, climb, encode, decode, gpx };
+  return { FONT, penPath, projection, parse, template, reach, buildGraph, applyProfile, nearest, astar, loopCandidates, draw, flatten, sample, climb, encode, decode, gpx };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
 </script>
@@ -709,8 +781,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
       } else {
         route = Engine.draw(G, spec, sx, sy);
         try { elev = await elevations(Engine.flatten(route)); gain = Engine.climb(elev); } catch {}
-        if (spec.mode === 'word' && !spec.dist) notes.push('Words run long so the letters stay readable. Add a distance, like “' + spec.word.toLowerCase() + ' 10km”, to shrink it.');
-        if (route.snap + route.dev > 75) notes.push('The street grid here is loose, so the drawing is rough. A denser area or a bigger size will read better.');
+        if (spec.mode === 'word' && !spec.dist) notes.push('Words run long so the letters stay readable. To change the size, put the word in quotes and add a distance: “' + spec.word.toLowerCase() + '” 10km.');
+        if (route.snap + route.dev > (spec.mode === 'word' ? 65 : 75)) notes.push(spec.mode === 'word' ? 'The streets here are too irregular for clear letters. Move the pin to an area with straighter streets, or try a shorter word.' : 'The street grid here is loose, so the drawing is rough. A denser area or a bigger size will read better.');
       }
       current = { name: title(spec), prompt: text, spec: pick(spec), coords: Engine.flatten(route), parts: route.parts, length: route.length, litShare: route.litShare, gain, elev, poi, notes };
       render(current, true); status('');

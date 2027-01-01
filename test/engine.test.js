@@ -31,3 +31,23 @@ for(const q of ['15km, 600m, streetlights only ends near a coffee shop','5k','tr
     console.log(g.map(r=>r.join('')).join('\n'));}
 }
 console.log(E.gpx('t',[[1,2],[3,4]]).split('\n').length,'gpx lines; climb',E.climb([10,12,11,15,15,20]));
+
+// ----- Checks that fail the run -----
+const assert=require('assert');
+const key=(a,b)=>[a,b].map(p=>p.map(v=>v.toFixed(3)).join()).sort().join('|');
+const unbroken=st=>{for(let i=1;i<st.length;i++)assert.deepStrictEqual(st[i][0],st[i-1][st[i-1].length-1]);};
+const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+for(const ch of chars){ // every stroke of every character is drawn, and nothing else
+  const want=new Set(),got=new Set();for(const s of E.FONT[ch])for(let i=1;i<s.length;i++)want.add(key(s[i-1],s[i]));
+  for(const s of E.penPath(ch))for(let i=1;i<s.length;i++)got.add(key(s[i-1],s[i]));
+  assert.deepStrictEqual([...got].sort(),[...want].sort(),'strokes of '+ch);}
+for(const a of chars)for(const b of chars){const st=E.penPath(a+b);unbroken(st);assert.strictEqual(st.filter(s=>s.link).length,1);}
+unbroken(E.penPath('HAPPY DAYS 27'));
+{const link=E.penPath('FE').find(s=>s.link);assert(link[0][0]>=4,'the join after an F must not run under it');}
+for(const [q,m,word,dist] of [['peace 10km','word','PEACE',10000],['"peace" 10km','auto','PEACE',10000],['2027','word','2027',null],['peace','auto','PEACE',null]]){const s=E.parse(q,m);assert.deepStrictEqual([s.mode,s.word,s.dist],['word',word,dist],q);}
+assert.throws(()=>E.template({mode:'word',word:'  '}));
+if(!fs.existsSync(require('path').join(__dirname,'real.json')))for(const w of ['PEACE','RUN','LOVE']){
+  E.applyProfile(G,{litMode:0},0,0);const r=E.draw(G,{mode:'word',word:w},0,0);
+  assert(r.dev<35,w+' strays '+r.dev);assert(r.length<r.templateLen*1.15,w+' detours');
+  const c=E.flatten(r).map(p=>P.toXY(p[0],p[1]));for(let i=1;i<c.length;i++)assert(Math.hypot(c[i][0]-c[i-1][0],c[i][1]-c[i-1][1])<105,w+' has a jump');}
+console.log('all checks passed');
