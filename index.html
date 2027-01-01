@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linea route builder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Layout idea: full-bleed map, one floating instrument panel (left rail on desktop, bottom sheet on phone). */
+:root{
+  --ink:#101826; --ink-2:#4a5568; --ink-3:#8791a3;
+  --panel:#ffffff; --panel-2:#f3f5f8; --line:#e2e6ec;
+  --route:#f2552c; --route-deep:#c43d18; --good:#1f9d6b; --warn:#b7791f;
+  --shadow:0 10px 40px rgba(16,24,38,.16),0 2px 6px rgba(16,24,38,.08);
+  --ui:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --num:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --ink:#eef1f6; --ink-2:#b3bccb; --ink-3:#7d8799;
+  --panel:#141b28; --panel-2:#1c2535; --line:#2a3447;
+  --route:#ff6a3d; --route-deep:#ff8a63; --good:#3fc08c; --warn:#e0a84a;
+  --shadow:0 10px 40px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3); color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:var(--ui);color:var(--ink);background:var(--panel-2);font-size:15px;line-height:1.4;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--route);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#map{position:absolute;inset:0;background:var(--panel-2)}
+.leaflet-container{font-family:var(--ui)}
+.leaflet-control-attribution{font-size:10px;background:color-mix(in srgb,var(--panel) 80%,transparent)!important;color:var(--ink-3)!important}
+.leaflet-control-attribution a{color:var(--ink-2)!important}
+
+.topbar{position:absolute;z-index:500;top:12px;left:12px;right:12px;display:flex;gap:8px;align-items:center;pointer-events:none}
+.topbar>*{pointer-events:auto}
+.brand{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:12px;padding:0 12px;height:44px;box-shadow:var(--shadow);font-weight:700;letter-spacing:.01em}
+.brand svg{display:block}
+.search{flex:1;min-width:0;max-width:380px;display:flex;background:var(--panel);border-radius:12px;height:44px;box-shadow:var(--shadow);overflow:hidden}
+.search input{flex:1;min-width:0;border:0;background:transparent;padding:0 12px;outline:none}
+.search button,.iconbtn{border:0;background:var(--panel);width:44px;height:44px;display:grid;place-items:center;color:var(--ink-2)}
+.iconbtn{border-radius:12px;box-shadow:var(--shadow);position:relative}
+.iconbtn:hover,.search button:hover{color:var(--route)}
+.badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--route);color:#fff;font:600 10px/16px var(--num);text-align:center;padding:0 4px}
+.badge:empty{display:none}
+
+.panel{position:absolute;z-index:500;left:12px;top:68px;width:384px;max-height:calc(100% - 92px);overflow:auto;background:var(--panel);border-radius:16px;box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:14px}
+@media (max-width:720px){
+  .brand span{display:none}
+  .panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:62%;border-radius:18px 18px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+}
+.label{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3)}
+.prompt{display:flex;flex-direction:column;gap:8px}
+.prompt textarea{width:100%;resize:none;border:1.5px solid var(--line);border-radius:12px;background:var(--panel-2);padding:11px 12px;min-height:66px;outline:none}
+.prompt textarea:focus{border-color:var(--route)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 11px;font-size:13px;color:var(--ink-2);text-align:left}
+.chip:hover{border-color:var(--route);color:var(--route)}
+.seg{display:inline-flex;background:var(--panel-2);border-radius:10px;padding:3px}
+.seg button{border:0;background:transparent;border-radius:8px;padding:5px 11px;font-size:13px;font-weight:500;color:var(--ink-2)}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(16,24,38,.14)}
+.go{margin-left:auto;border:0;border-radius:11px;background:var(--route);color:#fff;font-weight:600;padding:10px 18px}
+.go:hover{background:var(--route-deep)}
+.go[disabled]{opacity:.55;cursor:progress}
+.hint{font-size:12.5px;color:var(--ink-3)}
+
+.status{display:none;align-items:center;gap:10px;font-size:13.5px;color:var(--ink-2)}
+.status.on{display:flex}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--route);animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.status.err{color:var(--route-deep)} .status.err .spin{display:none}
+
+.result{display:none;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:14px}
+.result.on{display:flex}
+.understood{display:flex;gap:6px;flex-wrap:wrap}
+.tag{font-size:12px;font-weight:500;border-radius:6px;padding:3px 8px;background:var(--panel-2);color:var(--ink-2)}
+.tag.miss{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.stat{background:var(--panel);padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.stat b{font:600 20px/1.15 var(--num);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stat b small{font-size:12px;font-weight:500;color:var(--ink-3);margin-left:2px}
+.stat span{font-size:11.5px;color:var(--ink-3)}
+.profile{height:64px;width:100%;display:block}
+.notes{font-size:12.5px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px}
+.notes div::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-right:8px;vertical-align:middle}
+.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.act{border:1.5px solid var(--line);background:var(--panel);border-radius:11px;padding:9px 6px;font-weight:600;font-size:13.5px;display:flex;align-items:center;justify-content:center;gap:6px}
+.act:hover{border-color:var(--ink-2)}
+.act.primary{background:var(--ink);border-color:var(--ink);color:var(--panel)}
+.how{font-size:12.5px;color:var(--ink-3)}
+.how a{color:var(--ink-2)}
+
+.drawer{position:absolute;z-index:600;top:0;right:0;bottom:0;width:min(360px,100%);background:var(--panel);box-shadow:var(--shadow);transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.drawer header{display:flex;align-items:center;justify-content:space-between;padding:16px;border-bottom:1px solid var(--line);font-weight:700}
+.drawer .list{overflow:auto;padding:8px 8px 24px;display:flex;flex-direction:column;gap:4px}
+.saved{display:flex;align-items:center;gap:8px;border-radius:10px;padding:10px}
+.saved:hover{background:var(--panel-2)}
+.saved button.open{flex:1;min-width:0;border:0;background:transparent;text-align:left;padding:0}
+.saved strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saved em{font:500 12px var(--num);font-style:normal;color:var(--ink-3)}
+.saved button.del{border:0;background:transparent;color:var(--ink-3);width:32px;height:32px;border-radius:8px}
+.saved button.del:hover{color:var(--route-deep);background:var(--panel)}
+.empty{padding:24px 16px;color:var(--ink-3);font-size:13.5px}
+
+.pin{width:22px;height:22px;border-radius:50%;background:var(--panel);border:5px solid var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.pin.end{border-color:var(--route)}
+.poi{background:var(--ink);color:var(--panel);font-size:12px;font-weight:600;padding:3px 8px;border-radius:8px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.3);transform:translate(-50%,-150%);display:inline-block}
+.toast{position:absolute;z-index:700;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:9px 14px;border-radius:10px;font-size:13.5px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+
+<div class="topbar">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true"><path d="M3 17c4 0 3-12 8-12s3 10 8 10" stroke="var(--route)" stroke-width="2.6" stroke-linecap="round"/><circle cx="3" cy="17" r="2" fill="var(--ink)"/></svg>
+    <span>Linea</span>
+  </div>
+  <form class="search" id="searchForm">
+    <input id="place" type="search" placeholder="Search a place" autocomplete="off" aria-label="Search a place">
+    <button type="submit" aria-label="Search"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.8"/><path d="m12 12 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+  </form>
+  <button class="iconbtn" id="locate" aria-label="Use my location"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="3" fill="currentColor"/><circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.6"/><path d="M9 .8v3M9 14.2v3M.8 9h3M14.2 9h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  <button class="iconbtn" id="openSaved" aria-label="Saved routes"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M4 2.5h10v13l-5-3.4-5 3.4z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span class="badge" id="savedCount"></span></button>
+</div>
+
+<section class="panel" id="panel">
+  <div class="prompt">
+    <label class="label" for="ask">Describe the run</label>
+    <textarea id="ask" rows="2" placeholder="triangle · peace · 15km, 600m climb, streetlights only, ends near a coffee shop"></textarea>
+    <div class="row" id="examples">
+      <button class="chip" type="button">triangle</button>
+      <button class="chip" type="button">peace</button>
+      <button class="chip" type="button">heart 8km</button>
+      <button class="chip" type="button">15km, 600m, streetlights only, ends near a coffee shop</button>
+    </div>
+    <div class="row">
+      <div class="seg" id="mode" role="group" aria-label="How to read the text">
+        <button type="button" data-m="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-m="shape" aria-pressed="false">Shape</button>
+        <button type="button" data-m="word" aria-pressed="false">Word</button>
+        <button type="button" data-m="run" aria-pressed="false">Run</button>
+      </div>
+      <button class="go" id="go" type="button">Build route</button>
+    </div>
+    <div class="hint">Drag the pin or tap the map to set where it starts. Shapes and words are centred on the pin.</div>
+  </div>
+
+  <div class="status" id="status" role="status"><div class="spin"></div><span id="statusText"></span></div>
+
+  <div class="result" id="result">
+    <div class="understood" id="understood"></div>
+    <div class="stats">
+      <div class="stat"><b id="sDist">–</b><span>Distance</span></div>
+      <div class="stat"><b id="sGain">–</b><span>Climb</span></div>
+      <div class="stat"><b id="sLit">–</b><span>Mapped as lit</span></div>
+    </div>
+    <svg class="profile" id="profile" viewBox="0 0 352 64" preserveAspectRatio="none" aria-label="Elevation profile"></svg>
+    <div class="notes" id="notes"></div>
+    <div class="actions">
+      <button class="act" id="save" type="button">Save</button>
+      <button class="act" id="gpx" type="button">GPX file</button>
+      <button class="act primary" id="share" type="button">Send to…</button>
+    </div>
+    <div class="how">On a phone, Send to… opens the share sheet so you can pass the GPX to Garmin Connect, Strava, Komoot or Coros. On desktop, import the GPX at <a href="https://connect.garmin.com/modern/courses" target="_blank" rel="noopener">Garmin Courses</a> or <a href="https://www.strava.com/athlete/routes" target="_blank" rel="noopener">Strava Routes</a>.</div>
+  </div>
+</section>
+
+<aside class="drawer" id="drawer" aria-label="Saved routes">
+  <header><span>Saved routes</span><button class="iconbtn" id="closeSaved" style="box-shadow:none" aria-label="Close">✕</button></header>
+  <div class="list" id="savedList"></div>
+</aside>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+
+<script id="engine">
+/* ---------- Routing engine: no DOM in here, so it can be unit-tested in Node ---------- */
+const Engine = (() => {
+  const R = 6371000, RAD = Math.PI / 180;
+
+  function projection(lat0, lon0) {
+    const k = Math.cos(lat0 * RAD);
+    return {
+      lat0, lon0,
+      toXY: (lat, lon) => [(lon - lon0) * RAD * R * k, (lat - lat0) * RAD * R],
+      toLL: (x, y) => [lat0 + y / (R * RAD), lon0 + x / (R * RAD * k)]
+    };
+  }
+
+  /* ----- 1. Read the request ----- */
+  const SHAPE_ALIASES = [
+    ['triangle', /\btriangle\b/], ['square', /\bsquare\b/], ['rectangle', /\brectangle\b/],
+    ['diamond', /\bdiamond\b/], ['pentagon', /\bpentagon\b/], ['hexagon', /\bhexagon\b/],
+    ['octagon', /\boctagon\b/], ['circle', /\bcircle\b/], ['heart', /\bheart\b/], ['star', /\bstar\b/],
+    ['eight', /\bfigure[\s-]?(8|eight)\b/], ['infinity', /\binfinity\b/], ['arrow', /\barrow\b/],
+    ['house', /\bhouse\b/], ['bolt', /\b(lightning|bolt)\b/], ['cross', /\b(cross|plus sign)\b/]
+  ];
+
+  function parse(text, forced) {
+    const t = (text || '').toLowerCase().trim();
+    const s = { mode: null, dist: null, gain: null, lit: false, quiet: false, trails: false, flat: false, hilly: false, poi: null, shape: null, word: null, raw: text };
+    if (/half[\s-]?marathon/.test(t)) s.dist = 21097.5; else if (/\bmarathon\b/.test(t)) s.dist = 42195;
+    const re = /(\d+(?:\.\d+)?)\s*(kilomet\w*|kms?|k|miles?|mi|met(?:re|er)s?|m)\b/g;
+    const metres = []; let m;
+    while ((m = re.exec(t))) {
+      const v = parseFloat(m[1]), u = m[2];
+      if (/^k/.test(u)) { if (s.dist == null) s.dist = v * 1000; }
+      else if (/^mi/.test(u)) { if (s.dist == null) s.dist = v * 1609.344; }
+      else metres.push(v);
+    }
+    const gainWords = /(climb|gain|elevation|ascent|vert|uphill)/.test(t);
+    for (const v of metres) {
+      if (s.dist != null || gainWords) { if (s.gain == null) s.gain = v; }
+      else s.dist = v;
+    }
+    s.lit = /(street\s?-?lights?|street\s?-?lit|well[\s-]?lit|\blit\b|lamp)/.test(t);
+    s.quiet = /(quiet|avoid (the )?(main|busy)|no main roads|traffic[\s-]?free|low[\s-]traffic)/.test(t);
+    s.trails = /(trail|\bparks?\b|green|off[\s-]?road|canal|towpath|riverside)/.test(t);
+    s.flat = /\bflat\b/.test(t);
+    s.hilly = /\b(hilly|hills)\b/.test(t);
+    if (/(coffee|caf[eé])/.test(t)) s.poi = 'cafe'; else if (/\b(pub|beer|pint)\b/.test(t)) s.poi = 'pub'; else if (/baker/.test(t)) s.poi = 'bakery';
+    for (const [name, rx] of SHAPE_ALIASES) if (rx.test(t)) { s.shape = name; break; }
+    const q = (text || '').match(/["“'‘]([A-Za-z0-9 ]{1,14})["”'’]/) || t.match(/\b(?:word|spell|write|saying)\s+([a-z0-9]{1,14})\b/);
+    if (q) s.word = q[1].trim().toUpperCase();
+    const hasRun = s.dist != null || s.gain != null || s.lit || s.quiet || s.trails || s.flat || s.hilly || s.poi;
+    const bare = /^[a-z0-9 ]{1,14}$/.test(t) ? t.toUpperCase() : null;
+    if (forced && forced !== 'auto') s.mode = forced;
+    else if (s.word && !SHAPE_ALIASES.some(a => a[0] === s.word.toLowerCase())) s.mode = 'word';
+    else if (s.shape) s.mode = 'shape';
+    else if (hasRun) s.mode = 'run';
+    else if (bare) s.mode = 'word';
+    else s.mode = 'run';
+    if (s.mode === 'word' && !s.word) s.word = (bare || t.replace(/[^a-z0-9 ]/g, '').slice(0, 14)).toUpperCase();
+    if (s.mode === 'shape' && !s.shape) s.shape = 'circle';
+    if (s.mode === 'run' && s.dist == null) s.dist = 5000;
+    return s;
+  }
+
+  /* ----- 2. Templates: shapes and a single-stroke alphabet ----- */
+  const poly = (n, rot = 0) => { const p = []; for (let i = 0; i <= n; i++) { const a = rot + Math.PI / 2 - i * 2 * Math.PI / n; p.push([Math.cos(a), Math.sin(a)]); } return p; };
+  const SHAPES = {
+    triangle: () => [poly(3)], square: () => [poly(4, Math.PI / 4)], diamond: () => [poly(4).map(p => [p[0] * .72, p[1]])],
+    rectangle: () => [[[-1.3, .7], [1.3, .7], [1.3, -.7], [-1.3, -.7], [-1.3, .7]]],
+    pentagon: () => [poly(5)], hexagon: () => [poly(6)], octagon: () => [poly(8, Math.PI / 8)], circle: () => [poly(28)],
+    heart: () => { const p = []; for (let i = 0; i <= 32; i++) { const a = i / 32 * 2 * Math.PI; p.push([Math.pow(Math.sin(a), 3), (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16]); } return [p]; },
+    star: () => { const p = []; for (let i = 0; i <= 10; i++) { const a = Math.PI / 2 - i * Math.PI / 5, r = i % 2 ? .42 : 1; p.push([r * Math.cos(a), r * Math.sin(a)]); } return [p]; },
+    infinity: () => { const p = []; for (let i = 0; i <= 36; i++) { const a = i / 36 * 2 * Math.PI, d = 1 + Math.sin(a) ** 2; p.push([1.4 * Math.cos(a) / d, 1.4 * Math.sin(a) * Math.cos(a) / d]); } return [p]; },
+    eight: () => SHAPES.infinity().map(st => st.map(p => [p[1], p[0]])),
+    arrow: () => [[[-1, .25], [.2, .25], [.2, .6], [1, 0], [.2, -.6], [.2, -.25], [-1, -.25], [-1, .25]]],
+    house: () => [[[-.8, -.8], [-.8, .2], [0, 1], [.8, .2], [.8, -.8], [-.8, -.8]]],
+    bolt: () => [[[.2, 1], [-.5, 0], [0, 0], [-.3, -1], [.6, .25], [.1, .25], [.2, 1]]],
+    cross: () => [[[-.33, 1], [.33, 1], [.33, .33], [1, .33], [1, -.33], [.33, -.33], [.33, -1], [-.33, -1], [-.33, -.33], [-1, -.33], [-1, .33], [-.33, .33], [-.33, 1]]]
+  };
+  const O = [[1, 0], [0, 1], [0, 5], [1, 6], [3, 6], [4, 5], [4, 1], [3, 0], [1, 0]];
+  const P_ = [[0, 0], [0, 6], [3, 6], [4, 5], [4, 4], [3, 3], [0, 3]];
+  const FONT = {
+    A: [[[0, 0], [2, 6], [4, 0]], [[1, 2], [3, 2]]],
+    B: [[[0, 0], [0, 6], [3, 6], [4, 5], [4, 4], [3, 3], [0, 3]], [[3, 3], [4, 2], [4, 1], [3, 0], [0, 0]]],
+    C: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1]]],
+    D: [[[0, 0], [0, 6], [2.5, 6], [4, 4.5], [4, 1.5], [2.5, 0], [0, 0]]],
+    E: [[[4, 6], [0, 6], [0, 0], [4, 0]], [[0, 3], [3, 3]]],
+    F: [[[4, 6], [0, 6], [0, 0]], [[0, 3], [3, 3]]],
+    G: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1], [4, 3], [2, 3]]],
+    H: [[[0, 6], [0, 0]], [[0, 3], [4, 3]], [[4, 6], [4, 0]]],
+    I: [[[.5, 6], [.5, 0]]],
+    J: [[[4, 6], [4, 1], [3, 0], [1, 0], [0, 1]]],
+    K: [[[0, 6], [0, 0]], [[4, 6], [0, 3], [4, 0]]],
+    L: [[[0, 6], [0, 0], [4, 0]]],
+    M: [[[0, 0], [0, 6], [2, 3], [4, 6], [4, 0]]],
+    N: [[[0, 0], [0, 6], [4, 0], [4, 6]]],
+    O: [O], P: [P_], Q: [O, [[2.5, 1.5], [4, 0]]], R: [P_, [[2, 3], [4, 0]]],
+    S: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 4], [1, 3], [3, 3], [4, 2], [4, 1], [3, 0], [1, 0], [0, 1]]],
+    T: [[[0, 6], [4, 6]], [[2, 6], [2, 0]]],
+    U: [[[0, 6], [0, 1], [1, 0], [3, 0], [4, 1], [4, 6]]],
+    V: [[[0, 6], [2, 0], [4, 6]]],
+    W: [[[0, 6], [1, 0], [2, 4], [3, 0], [4, 6]]],
+    X: [[[0, 6], [4, 0]], [[0, 0], [4, 6]]],
+    Y: [[[0, 6], [2, 3], [4, 6]], [[2, 3], [2, 0]]],
+    Z: [[[0, 6], [4, 6], [0, 0], [4, 0]]],
+    0: [O], 1: [[[1, 5], [2, 6], [2, 0]]],
+    2: [[[0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [0, 0], [4, 0]]],
+    3: [[[0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [3, 3], [1.5, 3]], [[3, 3], [4, 2], [4, 1], [3, 0], [1, 0], [0, 1]]],
+    4: [[[3, 0], [3, 6], [0, 2], [4, 2]]],
+    5: [[[4, 6], [0, 6], [0, 3.5], [3, 3.5], [4, 2.5], [4, 1], [3, 0], [1, 0], [0, 1]]],
+    6: [[[4, 5], [3, 6], [1, 6], [0, 5], [0, 1], [1, 0], [3, 0], [4, 1], [4, 2.5], [3, 3.5], [0, 3.5]]],
+    7: [[[0, 6], [4, 6], [1.5, 0]]],
+    8: [[[1, 3], [0, 4], [0, 5], [1, 6], [3, 6], [4, 5], [4, 4], [3, 3], [1, 3], [0, 2], [0, 1], [1, 0], [3, 0], [4, 1], [4, 2], [3, 3]]],
+    9: [[[0, 1], [1, 0], [3, 0], [4, 1], [4, 5], [3, 6], [1, 6], [0, 5], [0, 3.5], [1, 2.5], [4, 2.5]]]
+  };
+  const strokeLen = st => { let d = 0; for (let i = 1; i < st.length; i++) d += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); return d; };
+
+  /* Returns strokes in metres, centred on 0,0. */
+  function template(spec) {
+    let strokes;
+    if (spec.mode === 'shape') strokes = SHAPES[spec.shape]();
+    else {
+      strokes = []; let x = 0;
+      for (const ch of spec.word) {
+        if (ch === ' ') { x += 3; continue; }
+        const g = FONT[ch]; if (!g) continue;
+        const w = ch === 'I' ? 1 : 4;
+        for (const st of g) strokes.push(st.map(p => [p[0] + x, p[1]]));
+        x += w + 1.6;
+      }
+      if (!strokes.length) throw new Error('I can only draw letters A–Z and digits 0–9.');
+    }
+    let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, len = 0;
+    for (const st of strokes) { len += strokeLen(st); for (const p of st) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); } }
+    let scale;
+    if (spec.dist) scale = spec.dist * (spec.mode === 'shape' ? .85 : .75) / len;
+    else if (spec.mode === 'shape') scale = 5000 * .85 / len;
+    else scale = 520 / 6;
+    const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
+    strokes = strokes.map(st => st.map(p => [(p[0] - cx) * scale, (p[1] - cy) * scale]));
+    return { strokes, len: len * scale, halfW: (maxx - minx) / 2 * scale, halfH: (maxy - miny) / 2 * scale };
+  }
+
+  /* How much map a request needs, in metres either side of the pin. */
+  function reach(spec) {
+    if (spec.mode === 'run') return Math.min(7000, Math.max(1200, spec.dist * .24 + 300));
+    const t = template(spec);
+    return Math.min(9000, Math.max(t.halfW, t.halfH) * 1.25 + 450);
+  }
+
+  /* ----- 3. Street graph from Overpass elements ----- */
+  function classify(t) {
+    const h = t.highway; if (!h) return -1;
+    if (/^(motorway|trunk)(_link)?$|^(construction|proposed|raceway|bus_guideway|corridor|elevator|platform|rest_area|services|escape|via_ferrata)$/.test(h)) return -1;
+    if (t.area === 'yes' || t.foot === 'no') return -1;
+    if (/^(private|no|customers|delivery|military)$/.test(t.access || '') && !/^(yes|designated|permissive)$/.test(t.foot || '')) return -1;
+    if (h === 'service' && /^(driveway|parking_aisle|drive-through)$/.test(t.service || '')) return -1;
+    if (h === 'steps') return 1;
+    if (/^(footway|path|pedestrian|cycleway|track|bridleway)$/.test(h)) return 0;
+    if (/^tertiary/.test(h)) return 3;
+    if (/^secondary/.test(h)) return 4;
+    if (/^primary/.test(h)) return 5;
+    return 2;
+  }
+  const litState = v => !v ? 0 : /^(no|disused)$/.test(v) ? 2 : 1;
+  const poiKind = t => t.amenity === 'cafe' || t.shop === 'coffee' ? 'cafe' : t.amenity === 'pub' ? 'pub' : t.shop === 'bakery' ? 'bakery' : null;
+
+  function buildGraph(elements, P) {
+    const idx = new Map(), xs = [], ys = [], eu = [], ev = [], el = [], ec = [], elit = [], pois = [];
+    for (const e of elements) {
+      if (e.type === 'node') {
+        const k = e.tags && poiKind(e.tags);
+        if (k) { const [x, y] = P.toXY(e.lat, e.lon); pois.push({ kind: k, name: e.tags.name || '', x, y, lat: e.lat, lon: e.lon }); }
+        continue;
+      }
+      if (e.type !== 'way' || !e.geometry || !e.nodes) continue;
+      const t = e.tags || {}, c = classify(t); if (c < 0) continue;
+      const lit = litState(t.lit); let prev = -1;
+      for (let i = 0; i < e.nodes.length; i++) {
+        const g = e.geometry[i]; if (!g) { prev = -1; continue; }
+        let n = idx.get(e.nodes[i]);
+        if (n === undefined) { n = xs.length; idx.set(e.nodes[i], n); const [x, y] = P.toXY(g.lat, g.lon); xs.push(x); ys.push(y); }
+        if (prev >= 0 && prev !== n) { eu.push(prev); ev.push(n); el.push(Math.hypot(xs[n] - xs[prev], ys[n] - ys[prev])); ec.push(c); elit.push(lit); }
+        prev = n;
+      }
+    }
+    const N = xs.length, E = eu.length;
+    const off = new Int32Array(N + 1);
+    for (let e = 0; e < E; e++) { off[eu[e] + 1]++; off[ev[e] + 1]++; }
+    for (let i = 0; i < N; i++) off[i + 1] += off[i];
+    const fill = off.slice(0, N), adjTo = new Int32Array(2 * E), adjE = new Int32Array(2 * E);
+    for (let e = 0; e < E; e++) { let a = eu[e], b = ev[e]; adjTo[fill[a]] = b; adjE[fill[a]++] = e; adjTo[fill[b]] = a; adjE[fill[b]++] = e; }
+    const CELL = 120, grid = new Map();
+    for (let i = 0; i < N; i++) { const k = Math.floor(xs[i] / CELL) * 100003 + Math.floor(ys[i] / CELL); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
+    return {
+      P, N, E, x: Float64Array.from(xs), y: Float64Array.from(ys), off, adjTo, adjE,
+      len: Float32Array.from(el), cls: Uint8Array.from(ec), lit: Uint8Array.from(elit), pois, grid, CELL,
+      mult: new Float32Array(E), used: new Uint8Array(E), ok: new Uint8Array(N), deg: new Uint8Array(N),
+      g: new Float64Array(N), prevN: new Int32Array(N), prevE: new Int32Array(N), stamp: new Int32Array(N), closed: new Int32Array(N), tick: 0, pen: 0
+    };
+  }
+
+  /* Edge costs for a request, then keep only the connected network around the pin. litMode: 0 any, 1 tagged lit only, 2 lit or untagged streets. */
+  function applyProfile(G, o, sx, sy) {
+    const base = o.quiet ? [1, 1.6, 1.05, 1.6, 2.4, 3.2] : o.trails ? [1, 1.6, 1.35, 1.6, 1.9, 2.3] : [1, 1.6, 1.05, 1.2, 1.4, 1.7];
+    for (let e = 0; e < G.E; e++) {
+      let k = base[G.cls[e]];
+      if (o.litMode === 1 && G.lit[e] !== 1) k = 0;
+      if (o.litMode === 2 && (G.lit[e] === 2 || (G.lit[e] === 0 && G.cls[e] < 2))) k = 0;
+      G.mult[e] = k;
+    }
+    const comp = new Int32Array(G.N).fill(-1), clen = [], stack = [];
+    for (let s = 0; s < G.N; s++) {
+      if (comp[s] >= 0) continue;
+      const c = clen.length; let L = 0; comp[s] = c; stack.push(s);
+      while (stack.length) { const u = stack.pop(); for (let i = G.off[u]; i < G.off[u + 1]; i++) { const e = G.adjE[i]; if (!G.mult[e]) continue; L += G.len[e]; const v = G.adjTo[i]; if (comp[v] < 0) { comp[v] = c; stack.push(v); } } }
+      clen.push(L / 2);
+    }
+    let best = -1, bestL = 0, near = -1, nearD = 1e18;
+    for (let i = 0; i < G.N; i++) {
+      const d = (G.x[i] - sx) ** 2 + (G.y[i] - sy) ** 2, c = comp[i];
+      if (clen[c] > 0 && d < nearD) { nearD = d; near = c; }
+      if (d < 400 * 400 && clen[c] > bestL) { bestL = clen[c]; best = c; }
+    }
+    if (best < 0) best = near;
+    for (let i = 0; i < G.N; i++) {
+      G.ok[i] = comp[i] === best ? 1 : 0; let d = 0;
+      for (let j = G.off[i]; j < G.off[i + 1]; j++) if (G.mult[G.adjE[j]]) d++;
+      G.deg[i] = Math.min(d, 255);
+    }
+    G.used.fill(0);
+    return best < 0 ? 0 : clen[best];
+  }
+
+  function nearest(G, x, y, maxR = 450, avoidDeadEnds = true) {
+    const C = G.CELL, cx = Math.floor(x / C), cy = Math.floor(y / C), rings = Math.ceil(maxR / C);
+    let best = -1, bd = maxR * maxR;
+    for (let r = 0; r <= rings; r++) {
+      if (best >= 0 && (r - 1) * C > Math.sqrt(bd)) break;
+      for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+        const a = G.grid.get((cx + i) * 100003 + (cy + j)); if (!a) continue;
+        for (const n of a) { if (!G.ok[n] || (avoidDeadEnds && G.deg[n] === 1)) continue; const d = (G.x[n] - x) ** 2 + (G.y[n] - y) ** 2; if (d < bd) { bd = d; best = n; } }
+      }
+    }
+    return best;
+  }
+
+  /* A* on street distance; cost multipliers are never below 1 so the straight-line heuristic stays admissible. */
+  function astar(G, a, b) {
+    if (a === b) return { nodes: [a], edges: [] };
+    const t = ++G.tick, hk = [], hv = [], bx = G.x[b], by = G.y[b];
+    const push = (k, v) => { let i = hk.length; hk.push(k); hv.push(v); while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= k) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = k; hv[i] = v; };
+    const pop = () => { const top = hv[0], k = hk.pop(), v = hv.pop(), n = hk.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = k; hv[i] = v; } return top; };
+    G.g[a] = 0; G.stamp[a] = t; G.prevN[a] = -1; push(Math.hypot(G.x[a] - bx, G.y[a] - by), a);
+    while (hk.length) {
+      const u = pop(); if (G.closed[u] === t) continue; G.closed[u] = t;
+      if (u === b) break;
+      for (let i = G.off[u]; i < G.off[u + 1]; i++) {
+        const e = G.adjE[i], m = G.mult[e]; if (!m) continue;
+        const v = G.adjTo[i]; if (G.closed[v] === t) continue;
+        const nd = G.g[u] + G.len[e] * m * (1 + G.pen * G.used[e]);
+        if (G.stamp[v] !== t || nd < G.g[v]) { G.stamp[v] = t; G.g[v] = nd; G.prevN[v] = u; G.prevE[v] = e; push(nd + Math.hypot(G.x[v] - bx, G.y[v] - by), v); }
+      }
+    }
+    if (G.closed[b] !== t) return null;
+    const nodes = [], edges = [];
+    for (let n = b; n !== -1; n = G.prevN[n]) { nodes.push(n); if (G.prevN[n] !== -1) edges.push(G.prevE[n]); }
+    nodes.reverse(); edges.reverse();
+    return { nodes, edges };
+  }
+
+  function summarise(G, parts) {
+    let len = 0, lit = 0, main = 0, repeat = 0; const seen = new Map();
+    const out = [];
+    for (const p of parts) {
+      for (const e of p.edges) { const L = G.len[e]; len += L; if (G.lit[e] === 1) lit += L; if (G.cls[e] >= 4) main += L; const c = seen.get(e) || 0; if (c) repeat += L; seen.set(e, c + 1); }
+      out.push({ type: p.type, coords: p.nodes.map(n => G.P.toLL(G.x[n], G.y[n])) });
+    }
+    return { parts: out, length: len, litShare: len ? lit / len : 0, mainShare: len ? main / len : 0, repeatShare: len ? repeat / len : 0 };
+  }
+
+  /* ----- 4a. A run: loops of a target length ----- */
+  function loopCandidates(G, sx, sy, spec) {
+    const start = nearest(G, sx, sy, 600, false); if (start < 0) throw new Error('No runnable streets near the pin. Move it onto a street.');
+    let end = start, poi = null;
+    if (spec.poi) {
+      let bd = 1e18;
+      for (const p of G.pois) { if (p.kind !== spec.poi) continue; const n = nearest(G, p.x, p.y, 120, false); if (n < 0) continue; const d = (p.x - sx) ** 2 + (p.y - sy) ** 2; if (d < bd) { bd = d; poi = p; end = n; } }
+    }
+    const D = spec.dist, cands = [];
+    G.pen = 3;
+    for (let b = 0; b < 8; b++) {
+      const th = b * Math.PI / 4, dir = b % 2 ? -1 : 1; let f = .8, best = null;
+      for (let it = 0; it < 3; it++) {
+        const r = D * f / (2 * Math.PI), cx = sx + r * Math.cos(th), cy = sy + r * Math.sin(th);
+        const way = [start];
+        for (let k = 1; k <= 3; k++) { const a = th + Math.PI + dir * k * Math.PI / 2; way.push(nearest(G, cx + r * Math.cos(a), cy + r * Math.sin(a), 500)); }
+        way.push(end);
+        if (way.includes(-1)) break;
+        G.used.fill(0); const parts = []; let okRoute = true;
+        for (let i = 1; i < way.length; i++) {
+          const p = astar(G, way[i - 1], way[i]); if (!p) { okRoute = false; break; }
+          for (const e of p.edges) if (G.used[e] < 3) G.used[e]++;
+          parts.push({ type: 'draw', nodes: p.nodes, edges: p.edges });
+        }
+        if (!okRoute) break;
+        const s = summarise(G, parts), err = Math.abs(s.length - D) / D;
+        if (!best || err < best.err) best = Object.assign(s, { err });
+        if (err < .03) break;
+        f = Math.min(1.6, Math.max(.25, f * D / s.length));
+      }
+      if (best) { best.score = best.err * 100 + best.repeatShare * 45 + best.mainShare * 8; cands.push(best); }
+    }
+    G.used.fill(0); G.pen = 0;
+    if (!cands.length) throw new Error('Could not close a loop from here. Try moving the pin or a different distance.');
+    cands.sort((a, b) => a.score - b.score);
+    return { cands, poi: end !== start ? poi : null, poiMissing: !!spec.poi && !poi };
+  }
+
+  /* ----- 4b. A drawing: trace a template along streets ----- */
+  function trace(G, tpl, ox, oy, rot) {
+    const c = Math.cos(rot), s = Math.sin(rot), step = Math.max(70, Math.min(140, tpl.len / 90));
+    const parts = []; let last = -1, snapSum = 0, snapN = 0;
+    for (const st of tpl.strokes) {
+      const anchors = [];
+      for (let i = 0; i < st.length; i++) {
+        const x1 = st[i][0], y1 = st[i][1];
+        if (i === 0) { anchors.push([x1, y1]); continue; }
+        const x0 = st[i - 1][0], y0 = st[i - 1][1], d = Math.hypot(x1 - x0, y1 - y0), k = Math.max(1, Math.round(d / step));
+        for (let j = 1; j <= k; j++) anchors.push([x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k]);
+      }
+      let first = true;
+      for (const [ax, ay] of anchors) {
+        const px = ox + ax * c - ay * s, py = oy + ax * s + ay * c, n = nearest(G, px, py, 320);
+        if (n < 0) { snapSum += 320; snapN++; continue; }
+        snapSum += Math.hypot(G.x[n] - px, G.y[n] - py); snapN++;
+        if (last >= 0 && n !== last) { const p = astar(G, last, n); if (p) parts.push({ type: first ? 'link' : 'draw', nodes: p.nodes, edges: p.edges }); else continue; }
+        last = n; first = false;
+      }
+    }
+    if (!parts.length) return null;
+    const r = summarise(G, parts);
+    r.snap = snapSum / snapN; r.score = r.snap * Math.max(1, r.length / tpl.len);
+    return r;
+  }
+  function draw(G, spec, sx, sy) {
+    const tpl = template(spec), off = Math.min(220, Math.max(90, tpl.len / 40));
+    const offsets = [[0, 0], [off, 0], [-off, 0], [0, off], [0, -off]], rots = spec.mode === 'shape' ? [0, .3, -.3] : [0];
+    let best = null;
+    for (const rot of rots) for (const [dx, dy] of offsets) { const r = trace(G, tpl, sx + dx, sy + dy, rot); if (r && (!best || r.score < best.score)) best = r; }
+    if (!best) throw new Error('Not enough streets here to draw that. Try a denser part of town or a smaller size.');
+    best.templateLen = tpl.len;
+    return best;
+  }
+
+  /* ----- 5. Small utilities shared with the page ----- */
+  function flatten(route) { const c = []; for (const p of route.parts) for (const q of p.coords) { const l = c[c.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) c.push(q); } return c; }
+  function sample(coords, n) {
+    const cum = [0]; for (let i = 1; i < coords.length; i++) { const [x, y] = projection(coords[i - 1][0], coords[i - 1][1]).toXY(coords[i][0], coords[i][1]); cum.push(cum[i - 1] + Math.hypot(x, y)); }
+    const T = cum[cum.length - 1], out = []; let j = 0;
+    for (let i = 0; i < n; i++) { const d = T * i / (n - 1); while (j < cum.length - 2 && cum[j + 1] < d) j++; const seg = cum[j + 1] - cum[j] || 1, f = (d - cum[j]) / seg; out.push([coords[j][0] + (coords[j + 1][0] - coords[j][0]) * f, coords[j][1] + (coords[j + 1][1] - coords[j][1]) * f]); }
+    return out;
+  }
+  function climb(elev) { const sm = elev.map((v, i) => (elev[Math.max(0, i - 1)] + v + elev[Math.min(elev.length - 1, i + 1)]) / 3); let g = 0; for (let i = 1; i < sm.length; i++) if (sm[i] > sm[i - 1]) g += sm[i] - sm[i - 1]; return g; }
+  function encode(coords) { let out = '', pl = 0, po = 0; const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 32) { out += String.fromCharCode((32 | (v & 31)) + 63); v >>= 5; } out += String.fromCharCode(v + 63); }; for (const [la, lo] of coords) { const a = Math.round(la * 1e5), o = Math.round(lo * 1e5); enc(a - pl); enc(o - po); pl = a; po = o; } return out; }
+  function decode(str) { const out = []; let i = 0, la = 0, lo = 0; const dec = () => { let r = 0, s = 0, b; do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << s; s += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < str.length) { la += dec(); lo += dec(); out.push([la / 1e5, lo / 1e5]); } return out; }
+  function gpx(name, coords) {
+    const esc = s => s.replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Linea" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>' + esc(name) + '</name></metadata>\n<trk><name>' + esc(name) + '</name><type>running</type><trkseg>\n' +
+      coords.map(c => '<trkpt lat="' + c[0].toFixed(6) + '" lon="' + c[1].toFixed(6) + '"/>').join('\n') + '\n</trkseg></trk>\n</gpx>\n';
+  }
+
+  return { projection, parse, template, reach, buildGraph, applyProfile, nearest, astar, loopCandidates, draw, flatten, sample, climb, encode, decode, gpx };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
+</script>
+
+<script>
+/* ---------- Page: map, data fetching, rendering ---------- */
+(() => {
+  const $ = id => document.getElementById(id);
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+  const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([51.5074, -0.1278], 14);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  let tiles;
+  const setTiles = () => {
+    if (tiles) tiles.remove();
+    tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/' + (dark.matches ? 'dark_all' : 'rastertiles/voyager') + '/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19, subdomains: 'abcd', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>'
+    }).addTo(map);
+  };
+  setTiles(); dark.addEventListener('change', () => { setTiles(); if (current) render(current, false); });
+
+  const pin = L.marker(map.getCenter(), { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), zIndexOffset: 1000 }).addTo(map);
+  map.on('click', e => pin.setLatLng(e.latlng));
+  const layer = L.layerGroup().addTo(map);
+
+  let toastT; const toast = msg => { $('toast').textContent = msg; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2600); };
+  const status = (msg, err) => { $('status').classList.toggle('on', !!msg); $('status').classList.toggle('err', !!err); $('statusText').textContent = msg || ''; };
+  const paint = () => new Promise(r => setTimeout(r, 30));
+
+  /* Where am I / search */
+  const goTo = (lat, lon, z = 15) => { map.setView([lat, lon], z); pin.setLatLng([lat, lon]); };
+  const locate = quiet => {
+    if (!navigator.geolocation) { if (!quiet) toast('This browser has no location access.'); return; }
+    navigator.geolocation.getCurrentPosition(p => goTo(p.coords.latitude, p.coords.longitude), () => { if (!quiet) toast('Location was blocked. Search for a place instead.'); }, { enableHighAccuracy: true, timeout: 8000 });
+  };
+  $('locate').onclick = () => locate(false);
+  $('searchForm').addEventListener('submit', async e => {
+    e.preventDefault(); const q = $('place').value.trim(); if (!q) return;
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(q));
+      const j = await r.json(); if (!j.length) return toast('No place found for “' + q + '”.');
+      goTo(+j[0].lat, +j[0].lon); $('place').blur();
+    } catch { toast('Place search is unavailable right now.'); }
+  });
+
+  /* Street data (OpenStreetMap via Overpass), cached for the area already fetched */
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  let cache = null;
+  async function streets(lat, lon, reachM) {
+    if (cache) { const [x, y] = cache.G.P.toXY(lat, lon); if (Math.abs(x) + reachM <= cache.reach && Math.abs(y) + reachM <= cache.reach) return cache.G; }
+    const r = reachM * 1.15, dLat = r / 111320, dLon = r / (111320 * Math.cos(lat * Math.PI / 180));
+    const bb = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map(v => v.toFixed(5)).join(',');
+    const q = '[out:json][timeout:90];way["highway"]["highway"!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed)$"](' + bb + ');out geom qt;(node["amenity"~"^(cafe|pub)$"](' + bb + ');node["shop"~"^(bakery|coffee)$"](' + bb + '););out qt;';
+    let data, lastErr;
+    for (const url of OVERPASS) {
+      try {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        data = await res.json(); break;
+      } catch (e) { lastErr = e; }
+    }
+    if (!data) throw new Error('The street data service is busy (' + (lastErr && lastErr.message) + '). Try again in a moment.');
+    status('Building the street network…'); await paint();
+    const G = Engine.buildGraph(data.elements, Engine.projection(lat, lon));
+    if (!G.E) throw new Error('No mapped streets here. Move the pin somewhere with roads or paths.');
+    cache = { G, reach: r };
+    return G;
+  }
+  async function elevations(coords) {
+    const pts = Engine.sample(coords, 100);
+    const r = await fetch('https://api.open-meteo.com/v1/elevation?latitude=' + pts.map(p => p[0].toFixed(5)).join(',') + '&longitude=' + pts.map(p => p[1].toFixed(5)).join(','));
+    if (!r.ok) throw new Error('elevation'); return (await r.json()).elevation;
+  }
+
+  /* Build */
+  let mode = 'auto', current = null;
+  $('mode').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; for (const x of $('mode').children) x.setAttribute('aria-pressed', x === b); });
+  $('examples').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('ask').value = b.textContent; build(); } });
+  $('go').onclick = build;
+  $('ask').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); build(); } });
+
+  async function build() {
+    const text = $('ask').value.trim(); if (!text) return toast('Type a shape, a word or a run first.');
+    $('go').disabled = true; $('result').classList.remove('on');
+    try {
+      const spec = Engine.parse(text, mode), { lat, lng } = pin.getLatLng(), notes = [];
+      if (spec.mode === 'run' && spec.dist > 42195) { spec.dist = 42195; notes.push('Capped at marathon distance for now.'); }
+      status('Fetching streets around the pin…'); await paint();
+      const G = await streets(lat, lng, Engine.reach(spec));
+      const [sx, sy] = G.P.toXY(lat, lng);
+      status(spec.mode === 'run' ? 'Finding loops…' : 'Tracing it along the streets…'); await paint();
+
+      let litMode = spec.lit ? 1 : 0, route, poi = null, elev = null, gain = null;
+      const need = spec.mode === 'run' ? Math.max(2500, spec.dist * 1.3) : 0;
+      let net = Engine.applyProfile(G, { litMode, quiet: spec.quiet, trails: spec.trails }, sx, sy);
+      if (spec.lit && net < need) {
+        litMode = 2; net = Engine.applyProfile(G, { litMode, quiet: spec.quiet, trails: spec.trails }, sx, sy);
+        notes.push('Too few streets here are tagged as lit on OpenStreetMap, so I also used ordinary streets with no lighting tag and kept off unlit paths.');
+      }
+      if (spec.mode === 'run') {
+        const r = Engine.loopCandidates(G, sx, sy, spec); poi = r.poi;
+        if (r.poiMissing) notes.push('No ' + spec.poi + ' is mapped within reach, so this finishes back at the start.');
+        const wantsElev = spec.gain != null || spec.flat || spec.hilly, top = r.cands.slice(0, wantsElev ? 5 : 1);
+        status('Checking the climb…'); await paint();
+        try {
+          const all = await Promise.all(top.map(c => elevations(Engine.flatten(c))));
+          top.forEach((c, i) => { c.elev = all[i]; c.gain = Engine.climb(all[i]); });
+          if (spec.gain != null) top.sort((a, b) => Math.abs(a.gain - spec.gain) / spec.gain + a.err * 2 - (Math.abs(b.gain - spec.gain) / spec.gain + b.err * 2));
+          else if (spec.flat) top.sort((a, b) => a.gain - b.gain); else if (spec.hilly) top.sort((a, b) => b.gain - a.gain);
+        } catch { if (wantsElev) notes.push('Elevation data was unavailable, so climb was not checked.'); }
+        route = top[0]; elev = route.elev || null; gain = route.gain ?? null;
+        if (spec.gain != null && gain != null && Math.abs(gain - spec.gain) > Math.max(40, spec.gain * .2)) notes.push('The hilliest fit I found from this pin climbs about ' + Math.round(gain) + ' m against the ' + Math.round(spec.gain) + ' m you asked for.');
+        if (route.err > .08) notes.push('Closest loop I could close is ' + (route.length / 1000).toFixed(1) + ' km against ' + (spec.dist / 1000).toFixed(1) + ' km asked.');
+      } else {
+        route = Engine.draw(G, spec, sx, sy);
+        try { elev = await elevations(Engine.flatten(route)); gain = Engine.climb(elev); } catch {}
+        if (route.snap > 90) notes.push('The street grid here is loose, so the drawing is rough. A denser area or a bigger size will read better.');
+      }
+      current = { name: title(spec), prompt: text, spec: pick(spec), coords: Engine.flatten(route), parts: route.parts, length: route.length, litShare: route.litShare, gain, elev, poi, notes };
+      render(current, true); status('');
+    } catch (e) { console.error(e); status(e.message || 'Something went wrong building that route.', true); }
+    $('go').disabled = false;
+  }
+  const pick = s => ({ mode: s.mode, dist: s.dist, gain: s.gain, lit: s.lit, quiet: s.quiet, trails: s.trails, flat: s.flat, hilly: s.hilly, poi: s.poi, shape: s.shape, word: s.word });
+  const title = s => s.mode === 'word' ? '“' + s.word + '”' : s.mode === 'shape' ? s.shape[0].toUpperCase() + s.shape.slice(1) + ' run' : (s.dist / 1000).toFixed(s.dist % 1000 ? 1 : 0) + ' km run';
+
+  function render(r, fit) {
+    layer.clearLayers();
+    const route = css('--route'), casing = dark.matches ? '#0b0f17' : '#ffffff';
+    const parts = r.parts || [{ type: 'draw', coords: r.coords }];
+    for (const p of parts) L.polyline(p.coords, { color: casing, weight: 9, opacity: .9, lineCap: 'round', lineJoin: 'round' }).addTo(layer);
+    for (const p of parts) L.polyline(p.coords, p.type === 'link' ? { color: route, weight: 3, opacity: .55, dashArray: '2 8' } : { color: route, weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(layer);
+    const end = r.coords[r.coords.length - 1];
+    L.marker(end, { interactive: false, icon: L.divIcon({ className: '', html: '<div class="pin end"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(layer);
+    if (r.poi) { const el = document.createElement('span'); el.className = 'poi'; el.textContent = r.poi.name || r.poi.kind; L.marker([r.poi.lat, r.poi.lon], { interactive: false, icon: L.divIcon({ className: '', html: el.outerHTML, iconSize: [0, 0] }) }).addTo(layer); }
+    pin.setLatLng(r.coords[0]);
+    if (fit) { const phone = innerWidth <= 720; map.fitBounds(L.latLngBounds(r.coords), phone ? { paddingTopLeft: [30, 80], paddingBottomRight: [30, innerHeight * .5] } : { paddingTopLeft: [430, 90], paddingBottomRight: [60, 60] }); }
+
+    const u = $('understood'); u.textContent = '';
+    const tag = (t, miss) => { const s = document.createElement('span'); s.className = 'tag' + (miss ? ' miss' : ''); s.textContent = t; u.appendChild(s); };
+    const s = r.spec || {};
+    if (s.mode === 'word') tag('Word: ' + s.word); if (s.mode === 'shape') tag('Shape: ' + s.shape);
+    if (s.dist) tag((s.dist / 1000).toFixed(1).replace('.0', '') + ' km');
+    if (s.gain != null) tag(Math.round(s.gain) + ' m climb', r.gain != null && Math.abs(r.gain - s.gain) > Math.max(40, s.gain * .2));
+    if (s.lit) tag('Streetlights only', r.litShare < .85); if (s.quiet) tag('Quiet roads'); if (s.trails) tag('Parks and paths');
+    if (s.flat) tag('Flat'); if (s.hilly) tag('Hilly'); if (s.poi) tag('Ends near a ' + (s.poi === 'cafe' ? 'coffee shop' : s.poi), !r.poi);
+
+    $('sDist').innerHTML = (r.length / 1000).toFixed(2) + '<small>km</small>';
+    $('sGain').innerHTML = r.gain == null ? '–' : Math.round(r.gain) + '<small>m</small>';
+    $('sLit').innerHTML = Math.round(r.litShare * 100) + '<small>%</small>';
+    const svg = $('profile'); svg.textContent = ''; svg.style.display = r.elev ? 'block' : 'none';
+    if (r.elev) {
+      const lo = Math.min(...r.elev), hi = Math.max(...r.elev), span = Math.max(12, hi - lo), W = 352, H = 64;
+      const pts = r.elev.map((v, i) => [i / (r.elev.length - 1) * W, H - 6 - (v - lo) / span * (H - 14)]);
+      const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+      svg.innerHTML = '<path d="' + d + 'L' + W + ' ' + H + 'L0 ' + H + 'Z" fill="' + route + '" opacity=".14"/><path d="' + d + '" fill="none" stroke="' + route + '" stroke-width="1.8" vector-effect="non-scaling-stroke"/>';
+    }
+    const n = $('notes'); n.textContent = ''; for (const t of r.notes || []) { const d = document.createElement('div'); d.textContent = t; n.appendChild(d); }
+    $('result').classList.add('on');
+  }
+
+  /* Save, export, share */
+  const KEY = 'linea.routes.v1';
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
+  const store = a => { try { localStorage.setItem(KEY, JSON.stringify(a)); return true; } catch { return false; } };
+  function drawSaved() {
+    const a = load(), list = $('savedList'); list.textContent = ''; $('savedCount').textContent = a.length || '';
+    if (!a.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'Nothing saved yet. Build a route and press Save.'; list.appendChild(d); return; }
+    a.forEach((r, i) => {
+      const row = document.createElement('div'); row.className = 'saved';
+      const open = document.createElement('button'); open.className = 'open'; const st = document.createElement('strong'); st.textContent = r.name; const em = document.createElement('em'); em.textContent = (r.length / 1000).toFixed(2) + ' km · ' + r.prompt; open.append(st, em);
+      open.onclick = () => { current = r; $('ask').value = r.prompt; render(r, true); $('drawer').classList.remove('on'); };
+      const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.setAttribute('aria-label', 'Delete ' + r.name);
+      del.onclick = () => { const b = load(); b.splice(i, 1); store(b); drawSaved(); };
+      row.append(open, del); list.appendChild(row);
+    });
+  }
+  $('openSaved').onclick = () => { drawSaved(); $('drawer').classList.add('on'); };
+  $('closeSaved').onclick = () => $('drawer').classList.remove('on');
+  $('save').onclick = () => { if (!current) return; const a = load(); a.unshift(Object.assign({}, current, { savedAt: Date.now() })); toast(store(a.slice(0, 40)) ? 'Saved on this device.' : 'This browser would not let me save.'); drawSaved(); };
+  const gpxFile = () => new File([Engine.gpx(current.name + ' · Linea', current.coords)], 'linea-' + current.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.gpx', { type: 'application/gpx+xml' });
+  const download = () => { const f = gpxFile(), a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+  $('gpx').onclick = () => current && download();
+  $('share').onclick = async () => {
+    if (!current) return; const f = gpxFile();
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: current.name }); } catch {} return; }
+    if (/^https?:/.test(location.protocol)) { try { await navigator.clipboard.writeText(location.origin + location.pathname + '#r=' + Engine.encode(current.coords)); toast('Link copied. GPX downloading too.'); } catch {} }
+    download();
+  };
+
+  /* Start up: a shared link wins, otherwise try the visitor's location */
+  drawSaved();
+  const h = location.hash.match(/^#r=(.+)$/);
+  if (h) { try { const coords = Engine.decode(decodeURIComponent(h[1])); let len = 0; for (let i = 1; i < coords.length; i++) { const [x, y] = Engine.projection(coords[i - 1][0], coords[i - 1][1]).toXY(coords[i][0], coords[i][1]); len += Math.hypot(x, y); } current = { name: 'Shared route', prompt: 'shared link', coords, length: len, litShare: 0, gain: null, elev: null, notes: [] }; render(current, true); } catch { locate(true); } }
+  else locate(true);
+})();
+</script>
+</body>
+</html>
