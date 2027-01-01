@@ -33,6 +33,8 @@ button{cursor:pointer}
 
 #map{position:absolute;inset:0;background:var(--panel-2)}
 .leaflet-container{font-family:var(--ui)}
+.tiles{filter:saturate(.55) contrast(.96) brightness(1.03)}
+@media (prefers-color-scheme:dark){.tiles{filter:invert(1) hue-rotate(180deg) saturate(.45) brightness(.9) contrast(.92)}}
 .leaflet-control-attribution{font-size:10px;background:color-mix(in srgb,var(--panel) 80%,transparent)!important;color:var(--ink-3)!important}
 .leaflet-control-attribution a{color:var(--ink-2)!important}
 
@@ -569,8 +571,8 @@ if (typeof module !== 'undefined') module.exports = Engine;
   let tiles;
   const setTiles = () => {
     if (tiles) tiles.remove();
-    tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/' + (dark.matches ? 'dark_all' : 'rastertiles/voyager') + '/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19, subdomains: 'abcd', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>'
+    tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, className: 'tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }).addTo(map);
   };
   setTiles(); dark.addEventListener('change', () => { setTiles(); if (current) render(current, false); });
